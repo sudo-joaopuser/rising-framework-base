@@ -57,6 +57,9 @@ class VehicleMotionCuesService @Inject constructor(
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val linearAccelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+    private val gravitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+    private val gravity = FloatArray(3)
+    private var hasGravity = false
 
     private var motionCuesView: MotionCuesView? = null
     private var isSensorRegistered = false
@@ -148,7 +151,10 @@ class VehicleMotionCuesService @Inject constructor(
 
         if (enabled && isScreenOn) {
             if (!isSensorRegistered && linearAccelerometer != null) {
-                sensorManager.registerListener(this, linearAccelerometer, SensorManager.SENSOR_DELAY_UI)
+                sensorManager.registerListener(this, linearAccelerometer, SensorManager.SENSOR_DELAY_GAME)
+                gravitySensor?.let {
+                    sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+                }
                 isSensorRegistered = true
             }
             motionCuesView?.visibility = View.VISIBLE
@@ -164,8 +170,16 @@ class VehicleMotionCuesService @Inject constructor(
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
-        val values = event?.values ?: return
-        
+        val sensorEvent = event ?: return
+        val values = sensorEvent.values ?: return
+        if (sensorEvent.sensor?.type == Sensor.TYPE_GRAVITY) {
+            gravity[0] = values[0]
+            gravity[1] = values[1]
+            gravity[2] = values[2]
+            hasGravity = true
+            return
+        }
+
         val display = motionCuesView?.display ?: windowManager.defaultDisplay
         val rotation = display?.rotation ?: Surface.ROTATION_0
         
@@ -181,10 +195,46 @@ class VehicleMotionCuesService @Inject constructor(
         val cos = kotlin.math.cos(angleRad).toFloat()
         val sin = kotlin.math.sin(angleRad).toFloat()
         
-        val rotatedX = rawX * cos - rawY * sin
-        val rotatedY = rawX * sin + rawY * cos
-        
-        motionCuesView?.updateSensorTarget(rotatedX, rotatedY)
+        // Screen-aligned axes: x to the right, y to the top, z out of the screen.
+        val ax = rawX * cos - rawY * sin
+        val ay = rawX * sin + rawY * cos
+        val az = values[2]
+
+        var lateral = ax
+        var longitudinal = ay
+
+        // Only horizontal (vehicle) acceleration should move the cues. Use gravity to find the
+        // horizontal plane, so braking/accelerating is picked up even when the phone is held
+        // upright (where it shows up on the z axis instead of y).
+        if (hasGravity) {
+            val gx = gravity[0] * cos - gravity[1] * sin
+            val gy = gravity[0] * sin + gravity[1] * cos
+            val gz = gravity[2]
+            val gNorm = kotlin.math.sqrt(gx * gx + gy * gy + gz * gz)
+            if (gNorm > 1f) {
+                val ux = gx / gNorm
+                val uy = gy / gNorm
+                val uz = gz / gNorm
+                // Screen "right" flattened onto the horizontal plane.
+                var rx = 1f - ux * ux
+                var ry = -ux * uy
+                var rz = -ux * uz
+                val rNorm = kotlin.math.sqrt(rx * rx + ry * ry + rz * rz)
+                if (rNorm > 0.3f) {
+                    rx /= rNorm
+                    ry /= rNorm
+                    rz /= rNorm
+                    // Horizontal "forward" (away from the user) = up x right.
+                    val fx = uy * rz - uz * ry
+                    val fy = uz * rx - ux * rz
+                    val fz = ux * ry - uy * rx
+                    lateral = ax * rx + ay * ry + az * rz
+                    longitudinal = ax * fx + ay * fy + az * fz
+                }
+            }
+        }
+
+        motionCuesView?.updateSensorTarget(lateral, longitudinal)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
@@ -215,10 +265,14 @@ class VehicleMotionCuesService @Inject constructor(
         
         private var targetX = 0f
         private var targetY = 0f
+        private var filteredX = 0f
+        private var filteredY = 0f
         private var lastTime = 0L
 
         private val physicsK = 15.0f
-        private val physicsC = 5.0f
+        // Critically damped (2 * sqrt(k)) so the dots settle without bouncing back and forth.
+        private val physicsC = 8.0f
+        private val maxDisplacementPx = 48f * density
 
         // Pre-allocate coordinates to avoid runtime allocations
         private val dots = Array(24) { PointF() }
@@ -242,16 +296,36 @@ class VehicleMotionCuesService @Inject constructor(
                 if (enabled) {
                     lastTime = SystemClock.elapsedRealtime()
                     invalidate()
+                } else {
+                    filteredX = 0f
+                    filteredY = 0f
+                    targetX = 0f
+                    targetY = 0f
                 }
             }
         }
 
+        /**
+         * [x] is the acceleration to the right of the screen and [y] towards the top (m/s²).
+         * The dots move the opposite way, like objects left behind by the vehicle.
+         */
         fun updateSensorTarget(x: Float, y: Float) {
-            targetX = -x * scaleFactor
-            targetY = y * scaleFactor
+            // Low-pass filter + dead zone so sensor noise and hand jitter don't move the dots.
+            filteredX += (x - filteredX) * FILTER_ALPHA
+            filteredY += (y - filteredY) * FILTER_ALPHA
+            targetX = (-deadZone(filteredX) * scaleFactor)
+                .coerceIn(-maxDisplacementPx, maxDisplacementPx)
+            targetY = (deadZone(filteredY) * scaleFactor)
+                .coerceIn(-maxDisplacementPx, maxDisplacementPx)
             if (isAnimationEnabled) {
                 invalidate()
             }
+        }
+
+        private fun deadZone(value: Float): Float = when {
+            value > DEAD_ZONE -> value - DEAD_ZONE
+            value < -DEAD_ZONE -> value + DEAD_ZONE
+            else -> 0f
         }
 
         private fun recalculateDots() {
@@ -299,18 +373,12 @@ class VehicleMotionCuesService @Inject constructor(
             displacementX += velocityX * cappedDt
             displacementY += velocityY * cappedDt
 
-            val time = SystemClock.uptimeMillis() / 1000f
-            val driftAmplitude = 6f * density
-
+            // All dots move together; no per-dot drift, which made the motion look random.
             for (i in 0 until activeDotCount) {
                 val dot = dots[i]
-                
-                val driftX = kotlin.math.sin(time * 1.5f + i) * driftAmplitude
-                val driftY = kotlin.math.cos(time * 1.0f + i * 1.5f) * driftAmplitude
-
                 canvas.drawCircle(
-                    dot.x + displacementX + driftX,
-                    dot.y + displacementY + driftY,
+                    dot.x + displacementX,
+                    dot.y + displacementY,
                     dotRadius,
                     dotPaint
                 )
@@ -319,6 +387,11 @@ class VehicleMotionCuesService @Inject constructor(
             if (isAnimationEnabled) {
                 postInvalidateOnAnimation()
             }
+        }
+
+        private companion object {
+            const val FILTER_ALPHA = 0.2f
+            const val DEAD_ZONE = 0.15f // m/s²
         }
     }
 }
