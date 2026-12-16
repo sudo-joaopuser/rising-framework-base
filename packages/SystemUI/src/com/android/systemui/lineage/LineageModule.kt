@@ -50,6 +50,7 @@ import com.android.systemui.qs.tiles.base.shared.model.QSTileConfig
 import com.android.systemui.qs.tiles.base.shared.model.QSTileUIConfig
 import com.android.systemui.res.R
 import com.android.systemui.smartpixel.ui.SmartPixelTile
+import com.android.systemui.display.VehicleMotionCuesTile
 
 import dagger.Binds
 import dagger.Module
@@ -198,6 +199,12 @@ interface LineageModule {
     @StringKey(VPNTetheringTile.TILE_SPEC)
     fun bindVPNTetheringTile(vpnTetheringTile: VPNTetheringTile): QSTileImpl<*>
 
+    /** Inject VehicleMotionCuesTile into tileMap in QSModule */
+    @Binds
+    @IntoMap
+    @StringKey(VehicleMotionCuesTile.TILE_SPEC)
+    fun bindVehicleMotionCuesTile(tile: VehicleMotionCuesTile): QSTileImpl<*>
+
     /** Inject VolumeTile into tileMap in QSModule */
     @Binds
     @IntoMap
@@ -237,6 +244,7 @@ interface LineageModule {
         const val SOUND_TILE_SPEC = "sound"
         const val SYNC_TILE_SPEC = "sync"
         const val USB_TETHER_TILE_SPEC = "usb_tether"
+        const val VEHICLE_MOTION_CUES_TILE_SPEC = "vehicle_motion_cues"
         const val VOLUME_PANEL_TILE_SPEC = "volume_panel"
         const val VPN_TETHERING_TILE_SPEC = "vpn_tethering"
         const val VPN_TILE_SPEC = "vpn"
@@ -359,6 +367,21 @@ interface LineageModule {
                     ),
                 instanceId = uiEventLogger.getNewInstanceId(),
                 category = TileCategory.DISPLAY,
+            )
+
+        @Provides
+        @IntoMap
+        @StringKey(VEHICLE_MOTION_CUES_TILE_SPEC)
+        fun provideVehicleMotionCuesTileConfig(uiEventLogger: QsEventLogger): QSTileConfig =
+            QSTileConfig(
+                tileSpec = TileSpec.create(VEHICLE_MOTION_CUES_TILE_SPEC),
+                uiConfig =
+                    QSTileUIConfig.Resource(
+                        iconRes = R.drawable.ic_qs_vehicle_motion_cues,
+                        labelRes = R.string.quick_settings_vehicle_motion_cues_label,
+                    ),
+                instanceId = uiEventLogger.getNewInstanceId(),
+                category = TileCategory.ACCESSIBILITY,
             )
 
         @Provides

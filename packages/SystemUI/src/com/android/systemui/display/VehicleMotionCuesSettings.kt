@@ -34,17 +34,24 @@ class VehicleMotionCuesSettings @Inject constructor(
 ) {
     companion object {
         const val KEY_ENABLED = "vehicle_motion_cues"
+        /** When enabled, the cues are only shown while a moving vehicle is detected. */
+        const val KEY_AUTO = "vehicle_motion_cues_auto"
         const val KEY_DOT_SIZE = "vehicle_motion_cues_dot_size"
         const val KEY_SENSITIVITY = "vehicle_motion_cues_sensitivity"
         const val KEY_DOT_COUNT = "vehicle_motion_cues_dot_count"
 
-        const val DEFAULT_DOT_SIZE = 10f
+        /** Dot radius in dp: 5 gives ~10 dp dots. */
+        const val DEFAULT_DOT_SIZE = 5f
         const val DEFAULT_SENSITIVITY = 15f
-        const val DEFAULT_DOT_COUNT = 14
+        /** Total dots, half on each side: 10 = 5 per side. */
+        const val DEFAULT_DOT_COUNT = 10
     }
 
     private val _isEnabled = MutableStateFlow(false)
     val isEnabled: StateFlow<Boolean> = _isEnabled.asStateFlow()
+
+    private val _isAuto = MutableStateFlow(false)
+    val isAuto: StateFlow<Boolean> = _isAuto.asStateFlow()
 
     private val _dotSize = MutableStateFlow(DEFAULT_DOT_SIZE)
     val _sensitivity = MutableStateFlow(DEFAULT_SENSITIVITY)
@@ -71,6 +78,9 @@ class VehicleMotionCuesSettings @Inject constructor(
             KEY_ENABLED, false, settingsObserver, UserHandle.USER_ALL,
         )
         secureSettings.registerContentObserverForUserSync(
+            KEY_AUTO, false, settingsObserver, UserHandle.USER_ALL,
+        )
+        secureSettings.registerContentObserverForUserSync(
             KEY_DOT_SIZE, false, settingsObserver, UserHandle.USER_ALL,
         )
         secureSettings.registerContentObserverForUserSync(
@@ -83,6 +93,10 @@ class VehicleMotionCuesSettings @Inject constructor(
 
     fun setEnabled(enabled: Boolean) {
         secureSettings.putIntForUser(KEY_ENABLED, if (enabled) 1 else 0, UserHandle.USER_CURRENT)
+    }
+
+    fun setAuto(auto: Boolean) {
+        secureSettings.putIntForUser(KEY_AUTO, if (auto) 1 else 0, UserHandle.USER_CURRENT)
     }
 
     fun setDotSize(value: Float) {
@@ -100,6 +114,8 @@ class VehicleMotionCuesSettings @Inject constructor(
     private fun refresh() {
         _isEnabled.value =
             secureSettings.getIntForUser(KEY_ENABLED, 0, UserHandle.USER_CURRENT) == 1
+        _isAuto.value =
+            secureSettings.getIntForUser(KEY_AUTO, 0, UserHandle.USER_CURRENT) == 1
         _dotSize.value =
             secureSettings.getFloatForUser(KEY_DOT_SIZE, DEFAULT_DOT_SIZE, UserHandle.USER_CURRENT)
         _sensitivity.value =
