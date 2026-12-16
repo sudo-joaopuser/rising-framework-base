@@ -650,4 +650,16 @@
     <string name="now_playing_play">Play</string>
     <string name="now_playing_show_volume">Show volume</string>
     <string name="now_playing_hide_volume">Hide volume</string>
+
+    <!-- Vehicle Motion Cues QS tile -->
+    <string name="quick_settings_vehicle_motion_cues_label">Motion cues</string>
+    <string name="quick_settings_vehicle_motion_cues_on">On</string>
+    <string name="quick_settings_vehicle_motion_cues_off">Off</string>
+    <string name="quick_settings_vehicle_motion_cues_auto">Automatic</string>
+
+    <!-- Vehicle Motion Cues automatic mode notification -->
+    <string name="vehicle_motion_cues_channel_name">Vehicle motion cues</string>
+    <string name="vehicle_motion_cues_notification_title">Motion cues on</string>
+    <string name="vehicle_motion_cues_notification_text">Vehicle motion detected. Tap to turn off for this trip.</string>
+    <string name="vehicle_motion_cues_notification_action">Turn off for this trip</string>
 </resources>
