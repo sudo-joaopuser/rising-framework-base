@@ -192,6 +192,15 @@ public interface QS extends FragmentBase {
 
     default void setQSContentPaddingBottom(int padding) {}
 
+    /** Modular QS: forces the next expansion to show the full QS panel. */
+    default void setForceQsEvent(boolean forceQsEvent) {}
+
+    /** Modular QS: horizontal swipe progress between notifications (0) and QS (1), -1 if idle. */
+    default void setPanelSwipeProgress(float progress) {}
+
+    /** Modular QS: whether the current pull down started on the left half of the screen. */
+    default void setQsExpansionFromLeft(boolean fromLeft) {}
+
     /**
      * Callback for when QSPanel container is scrolled
      */

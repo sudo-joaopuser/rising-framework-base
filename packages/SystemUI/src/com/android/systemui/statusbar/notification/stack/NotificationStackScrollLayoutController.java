@@ -1384,6 +1384,10 @@ public class NotificationStackScrollLayoutController implements Dumpable {
         if (mView != null) mView.setSeparateNotificationShade(separate);
     }
 
+    public void setQuickQsHidden(boolean hidden) {
+        if (mView != null) mAxNotificationStackVisibility.setQuickQsHidden(mView, hidden);
+    }
+
     public void setSeparateShadeCollapsing(boolean collapsing) {
         if (mView != null) {
             mAxNotificationStackVisibility.setSeparateShadeCollapsing(mView, collapsing);

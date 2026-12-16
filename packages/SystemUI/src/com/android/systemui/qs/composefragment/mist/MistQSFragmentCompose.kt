@@ -775,15 +775,15 @@ constructor(
         }
     }
 
-    fun setForceQsEvent(forceQsEvent: Boolean) {
+    override fun setForceQsEvent(forceQsEvent: Boolean) {
         axQsViewModel.setForceQsEvent(forceQsEvent)
     }
 
-    fun setQsExpansionFromLeft(fromLeft: Boolean) {
+    override fun setQsExpansionFromLeft(fromLeft: Boolean) {
         qsGestureFromLeft = fromLeft
     }
 
-    fun setPanelSwipeProgress(progress: Float) {
+    override fun setPanelSwipeProgress(progress: Float) {
         val swiping = progress >= 0f
         if (swiping != panelSwipeActive) {
             if (swiping) {
