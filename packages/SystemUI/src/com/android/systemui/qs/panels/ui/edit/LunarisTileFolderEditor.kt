@@ -16,6 +16,7 @@
 
 package com.android.systemui.qs.panels.ui.edit
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,12 +48,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.android.axion.compose.dialog.AxAlertDialog
 import com.android.systemui.animation.Expandable as SystemUiExpandable
+import com.android.systemui.common.shared.model.Icon as TileIcon
 import com.android.systemui.common.ui.compose.Icon as TileIconView
 import com.android.systemui.qs.panels.shared.model.AxQsSpan
 import com.android.systemui.qs.panels.shared.model.LunarisQsTileFolder
@@ -89,6 +92,8 @@ internal fun LunarisEditTileFolder(
                 } else {
                     val shape =
                         RoundedCornerShape(if (style.usesPillShape(isActive = false)) 50 else 25)
+                    val context = LocalContext.current
+                    val icon = remember(tile.icon, context) { tile.icon.loadDrawable(context) }
                     Box(
                         Modifier.fillMaxSize()
                             .background(
@@ -99,7 +104,7 @@ internal fun LunarisEditTileFolder(
                         contentAlignment = Alignment.Center,
                     ) {
                         TileIconView(
-                            tile.icon,
+                            icon,
                             modifier = Modifier.fillMaxSize(0.5f),
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
@@ -109,6 +114,18 @@ internal fun LunarisEditTileFolder(
         )
     }
 }
+
+/**
+ * painterResource() only supports plain vectors and bitmaps, so a tile with an animated-vector
+ * icon crashed SystemUI here. Load the drawable like the AOSP edit mode does.
+ */
+private fun TileIcon.loadDrawable(context: Context): TileIcon =
+    when (this) {
+        is TileIcon.Loaded -> this
+        is TileIcon.Resource ->
+            context.getDrawable(resId)?.let { TileIcon.Loaded(it, contentDescription, resId) }
+                ?: TileIcon.Resource(R.drawable.ic_error_outline, contentDescription)
+    }
 
 @Composable
 internal fun LunarisTileFolderEditor(
