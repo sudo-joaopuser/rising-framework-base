@@ -16,47 +16,27 @@
 
 package com.android.systemui.statusbar.quickactions.popups.ui.viewmodel
 
-import android.content.Context
-import android.database.ContentObserver
-import android.os.Handler
-import android.os.Looper
-import android.os.UserHandle
-import android.provider.Settings
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import com.android.systemui.dagger.qualifiers.Application
-import com.android.systemui.keyguard.domain.interactor.KeyguardTransitionInteractor
-import com.android.systemui.keyguard.shared.model.KeyguardState
 import com.android.systemui.lifecycle.HydratedActivatable
 import com.android.systemui.statusbar.pipeline.shared.domain.interactor.StatusBarVisibilityInteractor
-import com.android.systemui.statusbar.quickactions.alarm.ui.viewmodel.AlarmPopupChipViewModel
 import com.android.systemui.statusbar.quickactions.assistant.StatusBarAssistantIcon
 import com.android.systemui.statusbar.quickactions.assistant.ui.viewmodel.AssistantIconViewModel
 import com.android.systemui.statusbar.quickactions.av.ui.viewmodel.AvControlsChipViewModel
 import com.android.systemui.statusbar.quickactions.domain.interactor.QuickActionsInteractor
-import com.android.systemui.statusbar.quickactions.flashlight.ui.viewmodel.FlashlightPopupChipViewModel
 import com.android.systemui.statusbar.quickactions.ime.ui.viewmodel.ImeIndicatorChipViewModel
-import com.android.systemui.statusbar.quickactions.livescore.ui.viewmodel.LiveScorePopupChipViewModel
 import com.android.systemui.statusbar.quickactions.media.ui.viewmodel.MediaControlChipViewModel
 import com.android.systemui.statusbar.quickactions.popups.StatusBarPopupChips
 import com.android.systemui.statusbar.quickactions.screenrecord.ui.viewmodel.LargeScreenRecordingChipViewModel
-import com.android.systemui.statusbar.quickactions.screenrecord.ui.viewmodel.ScreenRecordPopupChipViewModel
 import com.android.systemui.statusbar.quickactions.shared.model.QuickActionChipId
 import com.android.systemui.statusbar.quickactions.shared.model.QuickActionChipModel
 import com.android.systemui.statusbar.quickactions.shared.model.QuickActionPanelModel
 import com.android.systemui.statusbar.quickactions.sharescreen.ui.viewmodel.ShareScreenPrivacyIndicatorViewModel
-import com.android.systemui.statusbar.quickactions.stopwatch.ui.viewmodel.StopwatchPopupChipViewModel
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
@@ -68,25 +48,16 @@ class StatusBarPopupChipsViewModel
 @AssistedInject
 constructor(
     @Assisted private val displayId: Int,
-    @Application private val context: Context,
-    private val keyguardTransitionInteractor: KeyguardTransitionInteractor,
     private val quickActionsInteractor: QuickActionsInteractor,
     private val statusBarVisibilityInteractor: StatusBarVisibilityInteractor,
-    systemEventChipsFactory: SystemEventPopupChipsViewModel.Factory,
     mediaControlChipFactory: MediaControlChipViewModel.Factory,
     avControlsChipFactory: AvControlsChipViewModel.Factory,
     shareScreenPrivacyIndicatorFactory: ShareScreenPrivacyIndicatorViewModel.Factory,
     assistantIconFactory: AssistantIconViewModel.Factory,
     imeIndicatorChipFactory: ImeIndicatorChipViewModel.Factory,
     largeScreenRecordingChipViewModelFactory: LargeScreenRecordingChipViewModel.Factory,
-    screenRecordChipFactory: ScreenRecordPopupChipViewModel.Factory,
-    liveScoreChipFactory: LiveScorePopupChipViewModel.Factory,
-    flashlightChipFactory: FlashlightPopupChipViewModel.Factory,
-    stopwatchChipFactory: StopwatchPopupChipViewModel.Factory,
-    alarmChipFactory: AlarmPopupChipViewModel.Factory,
 ) : HydratedActivatable() {
 
-    private val systemEventChips by lazy { systemEventChipsFactory.create() }
     private val mediaControlChip by lazy { mediaControlChipFactory.create() }
     private val avControlsChip by lazy { avControlsChipFactory.create() }
     private val shareScreenPrivacyIndicator by lazy { shareScreenPrivacyIndicatorFactory.create() }
@@ -95,43 +66,10 @@ constructor(
     private val largeScreenRecordingChip by lazy {
         largeScreenRecordingChipViewModelFactory.create()
     }
-    private val screenRecordChip by lazy { screenRecordChipFactory.create() }
-    private val liveScoreChip by lazy { liveScoreChipFactory.create() }
-    private val flashlightChip by lazy { flashlightChipFactory.create() }
-    private val stopwatchChip by lazy { stopwatchChipFactory.create() }
-    private val alarmChip by lazy { alarmChipFactory.create() }
-
-    private var isDynamicIslandEnabled by mutableStateOf(readDynamicIslandEnabled())
-    private val dynamicIslandObserver =
-        object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                isDynamicIslandEnabled = readDynamicIslandEnabled()
-                if (!isDynamicIslandEnabled) {
-                    showPopup(null)
-                }
-            }
-        }
-
-    private var isOnLockscreen by mutableStateOf(false)
-    private var isReadyForAutoPopup by mutableStateOf(false)
-    private var autoPopupJob: Job? = null
-
-    private fun showPopup(id: QuickActionChipId?) {
-        autoPopupJob?.cancel()
-        autoPopupJob = null
-        if (currentShownPopupChipId != id) {
-            systemEventChips.chips.firstOrNull { it.chipId == currentShownPopupChipId }
-                ?.onPopupHidden?.invoke()
-        }
-        currentShownPopupChipId = id
-        systemEventChips.chips.firstOrNull { it.chipId == id }?.onPopupShown?.invoke()
-    }
 
     /** The ID of the current chip that is currently active, or `null` if no chip is active. */
     private val currentActiveQuickActionId: QuickActionChipId?
         get() = quickActionsInteractor.activePanel?.chipId.takeIf { isShadeWindowOnThisDisplay }
-
-    private var currentShownPopupChipId by mutableStateOf<QuickActionChipId?>(null)
 
     private val isShadeWindowOnThisDisplay by
         statusBarVisibilityInteractor.isShadeWindowOnThisDisplay.hydratedStateOf(
@@ -146,149 +84,48 @@ constructor(
             assistant = assistantIcon.chip,
             ime = imeIndicatorChip.chip,
             largeScreenRecording = largeScreenRecordingChip.chip,
-            screenRecord = screenRecordChip.chip,
-            liveScore = liveScoreChip.chip,
-            flashlight = flashlightChip.chip,
-            stopwatch = stopwatchChip.chip,
-            alarm = alarmChip.chip,
         )
     }
 
     val shownQuickActionChips: List<QuickActionChipModel> by derivedStateOf {
-        if (!isDynamicIslandEnabled || isOnLockscreen) {
-            return@derivedStateOf emptyList()
-        }
+        if (StatusBarPopupChips.isEnabled) {
+            val bundle = incomingQuickActionChipBundle
 
-        val bundle = incomingQuickActionChipBundle
-        val candidateChips =
-            if (isDynamicIslandEnabled) {
-                listOfNotNull(
-                    bundle.screenRecord,
-                    bundle.liveScore,
-                    bundle.flashlight,
-                    bundle.stopwatch,
-                    bundle.alarm,
-                    bundle.media,
-                    bundle.privacy.takeIf { StatusBarPopupChips.isEnabled },
-                    bundle.shareScreen.takeIf { StatusBarPopupChips.isEnabled },
-                )
-            } else if (StatusBarPopupChips.isEnabled) {
-                listOfNotNull(
+            listOfNotNull(
                     bundle.media,
                     bundle.privacy,
                     bundle.shareScreen,
                     bundle.largeScreenRecording,
                 )
-            } else {
-                // Keep media ticker available even when popup chips modernization is disabled.
-                listOfNotNull(bundle.media)
-            }
-
-        candidateChips
-            .filterIsInstance<QuickActionChipModel.PopupChip>()
-            .let { chips ->
-                (systemEventChips.chips + chips).map { chip ->
-                    val isShown =
-                        (chip.chipId == currentActiveQuickActionId) ||
-                            (chip.chipId == currentShownPopupChipId)
+                .filterIsInstance<QuickActionChipModel.PopupChip>()
+                .map { chip ->
                     chip.copy(
-                        isPopupShown = isShown,
-                        showPopup = { showPopup(chip.chipId) },
-                        hidePopup = {
-                            if (currentShownPopupChipId == chip.chipId) {
-                                showPopup(null)
-                            }
-                            quickActionsInteractor.close()
-                        },
+                        isPopupShown = chip.chipId == currentActiveQuickActionId,
                         togglePopup = { _, anchorBounds ->
-                            chip.popupViewModelFactory?.let { factory ->
-                                quickActionsInteractor.toggle(
-                                    QuickActionPanelModel(
-                                        chipId = chip.chipId,
-                                        anchorBounds = anchorBounds,
-                                        panelContentViewModelFactory = factory,
-                                    )
+                            quickActionsInteractor.toggle(
+                                QuickActionPanelModel(
+                                    chipId = chip.chipId,
+                                    anchorBounds = anchorBounds,
+                                    panelContentViewModelFactory = chip.popupViewModelFactory!!,
                                 )
-                            } ?: run {
-                                if (currentShownPopupChipId == chip.chipId) {
-                                    showPopup(null)
-                                } else {
-                                    showPopup(chip.chipId)
-                                }
-                            }
+                            )
                         },
                     )
-                }
-            } +
-            (if (StatusBarPopupChips.isEnabled) {
+                } +
                 listOfNotNull(bundle.assistant, bundle.ime).filter {
                     it !is QuickActionChipModel.Hidden
                 }
-            } else {
-                emptyList()
-            })
+        } else {
+            emptyList()
+        }
     }
 
     override suspend fun onActivated() {
         coroutineScope {
-            context.contentResolver.registerContentObserver(
-                Settings.System.getUriFor(
-                    Settings.System.STATUS_BAR_SHOW_DYNAMIC_ISLAND
-                ),
-                false,
-                dynamicIslandObserver,
-                UserHandle.USER_ALL,
-            )
-            dynamicIslandObserver.onChange(false)
-
-            launch {
-                keyguardTransitionInteractor.isFinishedIn(KeyguardState.LOCKSCREEN)
-                    .collectLatest { isOnLockscreen = it }
-            }
-
-            launch {
-                keyguardTransitionInteractor.isFinishedIn(KeyguardState.GONE)
-                    .collectLatest { isReadyForAutoPopup = it }
-            }
-
-            launch {
-                val consumedRequests = mutableMapOf<QuickActionChipId, Long>()
-                snapshotFlow {
-                    Triple(systemEventChips.chips, isDynamicIslandEnabled, isReadyForAutoPopup)
-                }.collect { (chips, enabled, unlocked) ->
-                    val ids = chips.map { it.chipId }.toSet()
-                    consumedRequests.keys.retainAll(ids)
-                    if (!enabled || !unlocked) {
-                        showPopup(null)
-                        return@collect
-                    }
-                    if (currentShownPopupChipId is QuickActionChipId.SystemEvent &&
-                        currentShownPopupChipId !in ids) showPopup(null)
-                    val requests = chips.filter { chip ->
-                        chip.autoPopupRequest != null && consumedRequests[chip.chipId] != chip.autoPopupRequest
-                    }
-                    requests.forEach { consumedRequests[it.chipId] = it.autoPopupRequest!! }
-                    requests.firstOrNull()?.let { chip ->
-                        showPopup(chip.chipId)
-                        chip.onAutoPopupShown()
-                        if (chip.autoPopupDurationMs > 0L) autoPopupJob = launch {
-                            delay(chip.autoPopupDurationMs)
-                            if (currentShownPopupChipId == chip.chipId) showPopup(null)
-                        }
-                    }
-                }
-            }
-
-            launch { systemEventChips.activate() }
             launch { avControlsChip.activate() }
             launch { mediaControlChip.activate() }
             launch { shareScreenPrivacyIndicator.activate() }
             launch { largeScreenRecordingChip.activate() }
-            launch { screenRecordChip.activate() }
-            launch { liveScoreChip.activate() }
-            launch { flashlightChip.activate() }
-            launch { stopwatchChip.activate() }
-            launch { alarmChip.activate() }
             if (StatusBarAssistantIcon.isEnabled) {
                 launch { assistantIcon.activate() }
             }
@@ -303,24 +140,6 @@ constructor(
                     }
                     .filter { isHidden -> isHidden }
                     .collect { quickActionsInteractor.close() }
-            }
-
-            launch {
-                snapshotFlow {
-                        val activeId = currentShownPopupChipId ?: return@snapshotFlow false
-                        val bundle = incomingQuickActionChipBundle
-
-                        bundle.asList.find { it.chipId == activeId } is QuickActionChipModel.Hidden
-                    }
-                    .filter { isHidden -> isHidden }
-                    .collect { showPopup(null) }
-            }
-
-            try {
-                awaitCancellation()
-            } finally {
-                showPopup(null)
-                context.contentResolver.unregisterContentObserver(dynamicIslandObserver)
             }
         }
     }
@@ -338,41 +157,9 @@ constructor(
             QuickActionChipModel.Hidden(chipId = QuickActionChipId.ImeIndicator),
         val largeScreenRecording: QuickActionChipModel =
             QuickActionChipModel.Hidden(chipId = QuickActionChipId.ScreenRecording),
-        val screenRecord: QuickActionChipModel =
-            QuickActionChipModel.Hidden(chipId = QuickActionChipId.ScreenRecord),
-        val liveScore: QuickActionChipModel =
-            QuickActionChipModel.Hidden(chipId = QuickActionChipId.LiveScore),
-        val flashlight: QuickActionChipModel =
-            QuickActionChipModel.Hidden(chipId = QuickActionChipId.Flashlight),
-        val stopwatch: QuickActionChipModel =
-            QuickActionChipModel.Hidden(chipId = QuickActionChipId.Stopwatch),
-        val alarm: QuickActionChipModel =
-            QuickActionChipModel.Hidden(chipId = QuickActionChipId.Alarm),
     ) {
         val asList: List<QuickActionChipModel>
-            get() =
-                listOf(
-                    media,
-                    privacy,
-                    shareScreen,
-                    assistant,
-                    ime,
-                    largeScreenRecording,
-                    screenRecord,
-                    liveScore,
-                    flashlight,
-                    stopwatch,
-                    alarm,
-                )
-    }
-
-    private fun readDynamicIslandEnabled(): Boolean {
-        return Settings.System.getIntForUser(
-            context.contentResolver,
-            Settings.System.STATUS_BAR_SHOW_DYNAMIC_ISLAND,
-            0,
-            UserHandle.USER_CURRENT,
-        ) != 0
+            get() = listOf(media, privacy, shareScreen, assistant, ime, largeScreenRecording)
     }
 
     @AssistedFactory
