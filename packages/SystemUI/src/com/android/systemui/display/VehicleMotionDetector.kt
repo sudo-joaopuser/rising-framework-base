@@ -17,6 +17,7 @@
 package com.android.systemui.display
 
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.sqrt
 
 /**
@@ -30,11 +31,15 @@ import kotlin.math.sqrt
  *   accelerations, while handling the phone produces short ones that cancel out.
  * - **Walking veto**: steps (from the step detector, or strong vertical bouncing when there is
  *   none) mean the user is on foot, which clears the evidence and hides the cues.
+ * - **Handling veto**: the phone turning fast (picked up, tilted) makes short accelerations and
+ *   knocks that are not the vehicle, so they are ignored for a moment.
  *
  * Each 15 s of vehicle vibration and each maneuver is one piece of evidence. Enough evidence
- * within two minutes enters the vehicle state; it is left when walking or after a few minutes
- * without vibration or maneuvers. All timestamps are [android.os.SystemClock.elapsedRealtimeNanos]
- * based, like sensor event timestamps. Must be used from a single thread.
+ * within two minutes, with at least one maneuver, enters the vehicle state: vibration alone is
+ * not enough, as typing next to a phone lying on a table vibrates it in a similar way. The state
+ * is left when walking or after a few minutes without vibration or maneuvers. All timestamps are
+ * [android.os.SystemClock.elapsedRealtimeNanos] based, like sensor event timestamps. Must be
+ * used from a single thread.
  */
 class VehicleMotionDetector(
     private val onStateChanged: (inVehicle: Boolean, isMoving: Boolean) -> Unit,
@@ -62,6 +67,7 @@ class VehicleMotionDetector(
     private var isSensorInVehicle = false
     private val evidenceNs = ArrayDeque<Long>()
     private var lastEvidenceNs = 0L
+    private var lastManeuverNs = 0L
 
     // Maneuvers (linear acceleration in the horizontal plane).
     private var lastLinearNs = 0L
@@ -82,6 +88,13 @@ class VehicleMotionDetector(
     private val stepNs = ArrayDeque<Long>()
     private var lastWalkingNs = 0L
 
+    // Handling (gravity direction in device axes).
+    private var lastGravityNs = 0L
+    private var lastGravityX = 0f
+    private var lastGravityY = 0f
+    private var lastGravityZ = 0f
+    private var lastHandlingNs = 0L
+
     /** Clears everything, e.g. when the automatic mode is turned off. */
     fun reset() {
         resetFilters()
@@ -90,6 +103,7 @@ class VehicleMotionDetector(
         isSensorInVehicle = false
         evidenceNs.clear()
         lastEvidenceNs = 0L
+        lastManeuverNs = 0L
         stepNs.clear()
         lastWalkingNs = 0L
         lastMotionNs = 0L
@@ -124,6 +138,35 @@ class VehicleMotionDetector(
     }
 
     /**
+     * Gravity (device axes). In a vehicle the phone keeps its tilt, while picking it up or turning
+     * it rotates the gravity direction quickly. That rotation also makes the linear acceleration
+     * jump for a moment, so the motion seen right after it is not trusted. The tilt is compared
+     * over a short window, so a phone mount shaking on a rough road is not seen as handling.
+     */
+    fun onGravitySample(x: Float, y: Float, z: Float, timestampNs: Long) {
+        val norm = sqrt(x * x + y * y + z * z)
+        if (norm < 1f) return
+        val ux = x / norm
+        val uy = y / norm
+        val uz = z / norm
+        val elapsedNs = timestampNs - lastGravityNs
+        if (lastGravityNs != 0L && elapsedNs in 0L until HANDLING_WINDOW_NS) return
+        if (lastGravityNs != 0L && elapsedNs < HANDLING_WINDOW_NS * 2) {
+            val dot = (ux * lastGravityX + uy * lastGravityY + uz * lastGravityZ).coerceIn(-1f, 1f)
+            if (acos(dot) > HANDLING_MIN_ANGLE_RAD) {
+                lastHandlingNs = timestampNs
+                maneuverStartNs = 0L
+                maneuverCounted = false
+                vibrationSinceNs = 0L
+            }
+        }
+        lastGravityNs = timestampNs
+        lastGravityX = ux
+        lastGravityY = uy
+        lastGravityZ = uz
+    }
+
+    /**
      * Raw accelerometer sample (m/s², device axes). Used for the vehicle vibration, which does
      * not depend on how the phone is held, so the magnitude is enough.
      */
@@ -152,7 +195,7 @@ class VehicleMotionDetector(
         val isSteady = rms > 0f && vibrationPeak / rms < VIBRATION_MAX_CREST
 
         val inVehicleBand = rms in VIBRATION_MIN_RMS..VIBRATION_MAX_RMS && isSteady &&
-            !isWalkingRecently(timestampNs)
+            !isWalkingRecently(timestampNs) && !isHandlingRecently(timestampNs)
         if (inVehicleBand) {
             if (vibrationSinceNs == 0L) {
                 vibrationSinceNs = timestampNs
@@ -195,7 +238,7 @@ class VehicleMotionDetector(
             onWalking(timestampNs)
         }
 
-        if (isWalkingRecently(timestampNs)) {
+        if (isWalkingRecently(timestampNs) || isHandlingRecently(timestampNs)) {
             maneuverStartNs = 0L
             maneuverCounted = false
         } else {
@@ -209,6 +252,7 @@ class VehicleMotionDetector(
                     timestampNs - maneuverStartNs >= MANEUVER_MIN_DURATION_NS
                 ) {
                     maneuverCounted = true
+                    lastManeuverNs = timestampNs
                     addEvidence(timestampNs)
                 }
             } else {
@@ -222,6 +266,7 @@ class VehicleMotionDetector(
     private fun onWalking(timestampNs: Long) {
         lastWalkingNs = timestampNs
         evidenceNs.clear()
+        lastManeuverNs = 0L
         vibrationSinceNs = 0L
         if (isSensorInVehicle) {
             isSensorInVehicle = false
@@ -241,7 +286,8 @@ class VehicleMotionDetector(
         if (isSensorInVehicle || isWalkingRecently(nowNs)) return
         val needed = if (isHandsFreeConnected) ENTER_EVIDENCE_HANDS_FREE else ENTER_EVIDENCE
         val recent = evidenceNs.count { nowNs - it <= EVIDENCE_WINDOW_NS }
-        if (recent >= needed) {
+        val hasManeuver = lastManeuverNs != 0L && nowNs - lastManeuverNs <= EVIDENCE_WINDOW_NS
+        if (recent >= needed && hasManeuver) {
             isSensorInVehicle = true
             lastEvidenceNs = nowNs
         }
@@ -251,11 +297,15 @@ class VehicleMotionDetector(
         if (isSensorInVehicle && nowNs - lastEvidenceNs > EXIT_IDLE_NS) {
             isSensorInVehicle = false
             evidenceNs.clear()
+            lastManeuverNs = 0L
         }
     }
 
     private fun isWalkingRecently(nowNs: Long): Boolean =
         lastWalkingNs != 0L && nowNs - lastWalkingNs < WALK_HOLD_NS
+
+    private fun isHandlingRecently(nowNs: Long): Boolean =
+        lastHandlingNs != 0L && nowNs - lastHandlingNs < HANDLING_HOLD_NS
 
     private fun update(nowNs: Long) {
         val inVehicle = (isCarConnected || isSensorInVehicle) &&
@@ -279,6 +329,8 @@ class VehicleMotionDetector(
         vibrationEnergy = 0f
         vibrationPeak = 0f
         vibrationSinceNs = 0L
+        lastGravityNs = 0L
+        lastHandlingNs = 0L
     }
 
     private companion object {
@@ -316,6 +368,14 @@ class VehicleMotionDetector(
         const val BOUNCE_TAU_S = 1.5f
         /** Mean squared vertical acceleration, (m/s²)², of walking (fallback without steps). */
         const val WALKING_BOUNCE_ENERGY = 2.0f
+
+        // Handling.
+        /** The tilt is compared every this long. */
+        const val HANDLING_WINDOW_NS = 250_000_000L
+        /** Gravity turning more than this (7.5°) in one window, ~30°/s, means handling. */
+        const val HANDLING_MIN_ANGLE_RAD = 0.13f
+        /** Motion and vibration are ignored this long after the phone was handled. */
+        const val HANDLING_HOLD_NS = 2_000_000_000L
 
         // Entering / leaving.
         const val EVIDENCE_WINDOW_NS = 120_000_000_000L
