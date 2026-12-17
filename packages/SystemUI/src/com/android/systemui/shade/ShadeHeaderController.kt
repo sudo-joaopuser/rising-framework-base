@@ -274,6 +274,23 @@ constructor(
             }
         }
 
+    /**
+     * Progress of the horizontal swipe between the notifications (0) and the QS (1) panels of the
+     * split QS, or -1 when not swiping. While swiping it drives the header instead of
+     * [qsExpandedFraction], so the clock follows the finger instead of jumping at the end.
+     */
+    var panelSwipeProgress = -1f
+        set(value) {
+            if (field != value) {
+                field = value
+                if (visible) {
+                    val fraction = headerFraction()
+                    iconContainer.setQsExpansionTransitioning(fraction > 0f && fraction < 1.0f)
+                    updatePosition()
+                }
+            }
+        }
+
     /** Current scroll of QS. */
     var qsScrollY = 0
         set(value) {
@@ -785,13 +802,17 @@ constructor(
         updateScrollY()
     }
 
+    private fun headerFraction(): Float =
+        if (panelSwipeProgress >= 0f) panelSwipeProgress else qsExpandedFraction
+
     private fun updatePosition() {
         if (!largeScreenActive && visible) {
-            logInstantEvent("updatePosition: $qsExpandedFraction")
-            if (qsExpandedFraction >= 1.0f) {
+            val fraction = headerFraction()
+            logInstantEvent("updatePosition: $fraction")
+            if (fraction >= 1.0f) {
                 header.progress = 1.0f
             } else {
-                header.progress = qsExpandedFraction
+                header.progress = fraction
             }
             updateBatteryMode()
         }
