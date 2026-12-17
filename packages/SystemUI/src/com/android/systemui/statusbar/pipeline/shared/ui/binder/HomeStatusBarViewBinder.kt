@@ -93,7 +93,6 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
         val denyListed: Boolean,
         val hideForHun: Boolean,
         val chipStyle: Int,
-        val dynamicIslandEnabled: Boolean = false,
         val position: Int,
         val visibilityModel: VisibilityModel,
         val gradientStartColor: Int = DEFAULT_GRADIENT_START_COLOR,
@@ -191,8 +190,6 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                             denyListed = false,
                             hideForHun = false,
                             chipStyle = 0,
-                            dynamicIslandEnabled =
-                                context.contentResolver.readDynamicIslandEnabled(),
                             position = context.contentResolver.readClockPosition(),
                             visibilityModel = VisibilityModel(View.GONE, true),
                             gradientStartColor = context.contentResolver.readGradientStartColor(),
@@ -224,8 +221,6 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                     Settings.System.getUriFor(Settings.System.STATUSBAR_CLOCK_CHIP_GRADIENT_MASK_TEXT)
                 val gradientColorModeUri: Uri =
                     Settings.System.getUriFor(Settings.System.STATUSBAR_CLOCK_CHIP_GRADIENT_COLOR_MODE)
-                val dynamicIslandUri: Uri =
-                    Settings.System.getUriFor(Settings.System.STATUS_BAR_SHOW_DYNAMIC_ISLAND)
 
                 val taskStackListener =
                     object : TaskStackChangeListener {
@@ -327,11 +322,6 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                                             gradientColorMode =
                                                 context.contentResolver.readGradientColorMode()
                                         )
-                                    dynamicIslandUri ->
-                                        current.copy(
-                                            dynamicIslandEnabled =
-                                                context.contentResolver.readDynamicIslandEnabled()
-                                       )
                                     else -> current
                                 }
                             }
@@ -340,7 +330,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
 
                 val urisToObserve = listOf(clockAutoHideUri, iconHideListUri, statusBarClockUri,
                     statusBarClockChipUri, gradientStartColorUri, gradientEndColorUri, gradientAngleUri,
-                    gradientMaskTextUri, gradientColorModeUri, dynamicIslandUri)
+                    gradientMaskTextUri, gradientColorModeUri)
                 urisToObserve.forEach { uri ->
                     context.contentResolver.registerContentObserver(
                         uri,
@@ -477,9 +467,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                                     state.visibilityModel.visibility == View.VISIBLE &&
                                         !hunBlocksClock &&
                                         !state.autoHide &&
-                                        !state.denyListed &&
-                                        !(state.position == CLOCK_POSITION_CENTER &&
-                                            state.dynamicIslandEnabled)
+                                        !state.denyListed
                                 ) {
                                     state.visibilityModel
                                 } else {
@@ -652,15 +640,6 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
             0,
             UserHandle.USER_CURRENT,
         )
-    }
-
-    private fun ContentResolver.readDynamicIslandEnabled(): Boolean {
-        return Settings.System.getIntForUser(
-            this,
-            Settings.System.STATUS_BAR_SHOW_DYNAMIC_ISLAND,
-            0,
-            UserHandle.USER_CURRENT,
-        ) != 0
     }
 
     private fun ContentResolver.readClockPosition(): Int {
