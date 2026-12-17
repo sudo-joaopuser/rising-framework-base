@@ -29,6 +29,7 @@ import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.sp
 import com.android.systemui.lifecycle.rememberActivated
 import com.android.systemui.res.R
+import com.android.systemui.statusbar.quickactions.ui.compose.dynamicIslandIconFade
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MobileIconsState
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.StackedMobileIconViewModel
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIcon
@@ -48,7 +49,7 @@ fun MobileIcons(
     if (isStackable) {
         StackedMobileIcon(
             viewModel = stackedMobileIconViewModel,
-            modifier = modifier.height(iconHeightDp),
+            modifier = modifier.height(iconHeightDp).dynamicIslandIconFade(),
         )
     } else {
         val mobileSubViewModels = state.mobileSubViewModels

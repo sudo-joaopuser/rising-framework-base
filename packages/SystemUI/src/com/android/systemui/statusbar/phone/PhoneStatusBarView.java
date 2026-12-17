@@ -23,6 +23,7 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Region;
 import android.util.AttributeSet;
 import android.util.Log;
@@ -76,6 +77,10 @@ public class PhoneStatusBarView extends FrameLayout {
     private float mFontScale;
     private StatusBarLongPressGestureDetector mStatusBarLongPressGestureDetector;
     private final Region mTouchableRegion = Region.obtain();
+    @Nullable private RectF mIslandSwipeBounds;
+    private float mIslandDownX;
+    private float mIslandDownY;
+    private boolean mIslandGesture;
 
     private int mStatusBarPaddingStart = 0;
     private int mStatusBarPaddingTop = 0;
@@ -88,6 +93,8 @@ public class PhoneStatusBarView extends FrameLayout {
 
     public PhoneStatusBarView(Context context, AttributeSet attrs) {
         super(context, attrs);
+        setClipChildren(false);
+        setClipToPadding(false);
     }
 
     void setLongPressGestureDetector(
@@ -127,6 +134,8 @@ public class PhoneStatusBarView extends FrameLayout {
     @Override
     public void onFinishInflate() {
         super.onFinishInflate();
+        setClipChildren(false);
+        setClipToPadding(false);
         mCutoutSpace = findViewById(R.id.cutout_space_view);
 
         updateResources();
@@ -313,9 +322,23 @@ public class PhoneStatusBarView extends FrameLayout {
 
     @Override
     public boolean onInterceptTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            mIslandDownX = event.getRawX();
+            mIslandDownY = event.getRawY();
+            mIslandGesture = mIslandSwipeBounds != null
+                    && mIslandSwipeBounds.contains(mIslandDownX, mIslandDownY);
+        } else if (mIslandGesture && event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+            float dx = event.getRawX() - mIslandDownX;
+            float dy = event.getRawY() - mIslandDownY;
+            if (dy < -Math.abs(dx)) return false;
+        }
         return mTouchEventHandler != null
                 ? mTouchEventHandler.onInterceptTouchEvent(event)
                 : super.onInterceptTouchEvent(event);
+    }
+
+    public void setIslandSwipeBounds(@Nullable RectF bounds) {
+        mIslandSwipeBounds = bounds;
     }
 
     public void updateResources() {
@@ -411,6 +434,8 @@ public class PhoneStatusBarView extends FrameLayout {
         }
 
         Insets insets = mInsetsFetcher.fetchInsets();
+        setClipToPadding(false);
+        setClipChildren(false);
         setPadding(
                 insets.left,
                 insets.top,
@@ -420,8 +445,13 @@ public class PhoneStatusBarView extends FrameLayout {
         // Apply negative paddings to centered area layout so that we'll actually be on the center.
         Display display = getDisplay();
         final int winRotation = display != null ? display.getRotation() : Surface.ROTATION_0;
+        View centeredArea = findViewById(R.id.centered_area);
+        if (centeredArea instanceof ViewGroup) {
+            ((ViewGroup) centeredArea).setClipToPadding(false);
+            ((ViewGroup) centeredArea).setClipChildren(false);
+        }
         LayoutParams centeredAreaParams =
-                (LayoutParams) findViewById(R.id.centered_area).getLayoutParams();
+                (LayoutParams) centeredArea.getLayoutParams();
         centeredAreaParams.leftMargin =
                 winRotation == Surface.ROTATION_0 ? -insets.left : 0;
         centeredAreaParams.rightMargin =
