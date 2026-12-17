@@ -137,7 +137,18 @@ public class EditUserPhotoController {
         final String className = mActivity.getString(R.string.config_avatar_picker_class);
         intent.setClassName(packageName, className);
         intent.putExtra(EXTRA_FILE_AUTHORITY, mFileAuthority);
-        mActivityStarter.startActivityForResult(intent, REQUEST_CODE_PICK_AVATAR);
+        try {
+            mActivityStarter.startActivityForResult(intent, REQUEST_CODE_PICK_AVATAR);
+        } catch (Exception e) {
+            Log.e(TAG, "Cannot open avatar picker: " + packageName + "/" + className, e);
+            try {
+                Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+                fallback.setType("image/*");
+                mActivityStarter.startActivityForResult(fallback, REQUEST_CODE_PICK_AVATAR);
+            } catch (Exception e2) {
+                Log.e(TAG, "Cannot open fallback image picker", e2);
+            }
+        }
     }
 
     private void onDefaultIconSelected(int tintColor) {
