@@ -115,7 +115,6 @@ internal fun LunarisBarChip(
     originalExpansion: State<Float>? = null,
     originalHidden: Boolean = false,
     onMainSizeChanged: (IntSize) -> Unit = {},
-    entrance: State<Float>? = null,
 ) {
     LunarisBarContentTheme(viewModel.popupContent, viewModel.chipId) {
         LunarisBarChipContent(
@@ -135,7 +134,6 @@ internal fun LunarisBarChip(
             originalExpansion,
             originalHidden,
             onMainSizeChanged,
-            entrance,
         )
     }
 }
@@ -158,7 +156,6 @@ private fun LunarisBarChipContent(
     originalExpansion: State<Float>?,
     originalHidden: Boolean,
     onMainSizeChanged: (IntSize) -> Unit,
-    entrance: State<Float>?,
 ) {
     val state = LocalLunarisBarState.current
     val settings = state.settings
@@ -520,12 +517,11 @@ private fun LunarisBarChipContent(
                     val returning =
                         if (original) originalPopup.returningChip(viewModel.chipId) else 0f
                     val reveal = if (original && popupAttached) returning else collapse
-                    val entranceValue = entrance?.value ?: 1f
                     alpha =
-                        (if (legacy != null) 1f
+                        if (legacy != null) 1f
                         else if (original && popupAttached) returning
                         else if (settings.enabled("mini_fade", true)) reveal
-                        else if (hideForPopup) 0f else 1f) * entranceValue.coerceIn(0f, 1f)
+                        else if (hideForPopup) 0f else 1f
                     if (original) {
                         val rebound = 4f * returning * (1f - returning)
                         scaleX =
@@ -536,9 +532,7 @@ private fun LunarisBarChipContent(
                                 (1f - 0.018f * press - 0.012f * rebound)
                     } else {
                         scaleX =
-                            appear.value *
-                                entranceValue *
-                                (if (legacy != null) 1f else 0.78f + 0.22f * collapse)
+                            appear.value * (if (legacy != null) 1f else 0.78f + 0.22f * collapse)
                         scaleY = scaleX
                     }
                     transformOrigin =
