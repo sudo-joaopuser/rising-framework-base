@@ -181,6 +181,9 @@ class ChipTransitionHelper(@Application private val scope: CoroutineScope) {
                         registerTransition = {
                             activityStarter.registerTransition(chip.cookie, factory, scope)
                         },
+                        unregisterTransition = {
+                            activityStarter.unregisterTransition(chip.cookie)
+                        },
                         // Make the chip invisible at the beginning of the return transition to
                         // avoid it flickering.
                         hideChipForTransition = transitionState is TransitionState.ReturnRequested,
