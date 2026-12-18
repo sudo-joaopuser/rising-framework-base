@@ -515,7 +515,7 @@ internal fun IslandPopupMorph(
                     CompositionLocalProvider(LocalIslandPopupRevealMillis provides 260f) {
                         LunarisBarSurface(
                             shape = popupShape,
-                            blurAlpha = if (swipe != null) surfaceFade.value else 1f,
+                            blurAlpha = surfaceFade.value,
                             background =
                                 if (useRedesignedMediaBackground) {
                                     { RedesignedMediaPopupBackground(popupShape) }
