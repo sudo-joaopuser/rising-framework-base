@@ -37,7 +37,6 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.media.NotificationMediaManager
-import com.android.systemui.media.controls.domain.pipeline.getNotificationActions
 import com.android.systemui.media.controls.shared.MediaSeekBarStyle
 import com.android.systemui.media.controls.shared.model.MediaAction
 import com.android.systemui.media.controls.shared.model.MediaButton
@@ -390,39 +389,15 @@ private fun MediaData.toMediaControlState(
                 durationMs = 0L,
                 positionMs = 0L,
                 canBeScrubbed = false,
-                isPlaying = playOrPauseAction.isPauseAction(),
+                isPlaying = isPlaying ?: playOrPauseLooksPlaying(),
             ),
         token = token,
     )
 }
 
-private val MediaButton.actionsOrCustom: List<MediaAction>
-    get() = listOfNotNull(playOrPause, nextOrCustom, prevOrCustom, custom0, custom1)
-
-private fun MediaAction?.isPlayOrPauseAction(): Boolean {
-    val description = this?.contentDescription ?: return false
-    return isPlayAction() || isPauseAction()
-}
-
-private fun MediaAction?.isPlayAction(): Boolean {
-    val description = this?.contentDescription ?: return false
-    return description.toString().lowercase().contains("play")
-}
-
-private fun MediaAction?.isPauseAction(): Boolean {
-    val description = this?.contentDescription ?: return false
-    return description.toString().lowercase().contains("pause")
-}
-
-private fun MediaAction?.isNextAction(): Boolean {
-    val description = this?.contentDescription ?: return false
-    return description.toString().lowercase().contains("next")
-}
-
-private fun MediaAction?.isPrevAction(): Boolean {
-    val description = this?.contentDescription ?: return false
-    val text = description.toString().lowercase()
-    return text.contains("previous") || text.contains("prev")
+private fun MediaData.playOrPauseLooksPlaying(): Boolean {
+    val description = semanticActions?.getActionById(R.id.actionPlayPause)?.contentDescription
+    return description?.toString()?.lowercase()?.contains("pause") == true
 }
 
 private fun android.graphics.drawable.Icon?.loadUiIcon(
