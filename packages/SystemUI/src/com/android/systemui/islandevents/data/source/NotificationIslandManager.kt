@@ -21,6 +21,7 @@ import com.android.systemui.islandevents.model.IslandEvent
 import com.android.systemui.islandevents.model.IslandEventOwner
 import com.android.systemui.islandevents.model.RecordingState
 import com.android.systemui.islandevents.shared.CallNotificationInfo
+import com.android.systemui.islandevents.shared.NotificationTimeMetric
 import com.android.systemui.islandevents.shared.isSportsNotification
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.util.ScrimUtils
@@ -221,9 +222,13 @@ constructor(
                     val hasLap = actionLabels.any { it.contains("lap") }
                     val isCountDown = extras.getBoolean("android.chronometerCountDown", false)
 
-                    val isStopwatch = hasStopwatchIntent || channelId.contains("stopwatch") || hasLap
+                    val timeMetric = NotificationTimeMetric.from(context, sbn.notification)
+                    val isStopwatch =
+                        timeMetric?.isTimer?.not()
+                            ?: (hasStopwatchIntent || channelId.contains("stopwatch") || hasLap)
                     val isTimer = !isStopwatch && (
-                        hasTimerIntent ||
+                        timeMetric != null ||
+                            hasTimerIntent ||
                             channelId.contains("timer") ||
                             channelId.contains("firing") ||
                             isCountDown ||
@@ -231,11 +236,11 @@ constructor(
                     )
 
                     if (isStopwatch && "stopwatch" !in disabledTypes) {
-                        handleStopwatch(sbn, extras, actionLabels, actionIntents)
+                        handleStopwatch(sbn, extras, actionLabels, actionIntents, timeMetric)
                         return
                     }
                     if (isTimer && "timer" !in disabledTypes) {
-                        handleTimer(sbn, extras, actionLabels, actionIntents)
+                        handleTimer(sbn, extras, actionLabels, actionIntents, timeMetric)
                         return
                     }
                     if (isStopwatch || isTimer) return
@@ -327,6 +332,7 @@ constructor(
                                 startTimeMs = startTime,
                                 actions = notifActions,
                                 pausedDurationMs = 0L,
+                                notificationKey = sbn.key,
                             )
                         return
                     }
@@ -636,6 +642,7 @@ constructor(
         extras: Bundle,
         actionLabels: List<String> = emptyList(),
         actionIntents: List<String> = emptyList(),
+        timeMetric: NotificationTimeMetric? = null,
     ) {
         val label = extras.getString("android.title") ?: context.getString(R.string.ax_dynamic_bar_timer)
         val icon =
@@ -648,6 +655,7 @@ constructor(
         val hasPauseIntent = actionIntents.any { it == DeskClockActions.PAUSE_TIMER }
         val hasStartIntent = actionIntents.any { it == DeskClockActions.START_TIMER }
         val isPaused = when {
+            timeMetric != null -> timeMetric.isPaused
             hasStartIntent -> true
             hasPauseIntent -> false
             else -> {
@@ -662,12 +670,12 @@ constructor(
 
         val nowElapsed = SystemClock.elapsedRealtime()
         val nowWall = System.currentTimeMillis()
-        val chronoBase = extractChronometerBase(sbn)
+        val chronoBase = timeMetric?.zeroElapsedRealtimeMs ?: extractChronometerBase(sbn)
         val previous = _timerEvent.value.takeIf { timerNotificationKey == sbn.key }
         val endElapsed = chronoBase.takeIf { it > 0L }
             ?: sbn.notification.`when`.takeIf { it > nowWall }?.let { nowElapsed + it - nowWall }
             ?: previous?.endElapsedRealtimeMs
-        val remaining = if (isPaused && previous?.isPaused == true) previous.remainingMs
+        val remaining = if (timeMetric == null && isPaused && previous?.isPaused == true) previous.remainingMs
             else endElapsed?.let { (it - nowElapsed).coerceAtLeast(0L) }
         val endTimeMs = endElapsed?.let { nowWall + it - nowElapsed } ?: 0L
 
@@ -687,6 +695,7 @@ constructor(
                 appIcon = icon,
                 isPaused = isPaused,
                 actions = actions,
+                notificationKey = sbn.key,
             )
         timerNotificationKey = sbn.key
         _timerEvent.value = event
@@ -708,6 +717,7 @@ constructor(
         extras: Bundle,
         actionLabels: List<String> = emptyList(),
         actionIntents: List<String> = emptyList(),
+        timeMetric: NotificationTimeMetric? = null,
     ) {
         val label = extras.getString("android.title") ?: ""
         val icon =
@@ -721,13 +731,14 @@ constructor(
         val hasStartIntent = actionIntents.any { it == DeskClockActions.START_STOPWATCH }
         val hasLapIntent = actionIntents.any { it == DeskClockActions.LAP_STOPWATCH }
         val isRunning = when {
+            timeMetric != null -> !timeMetric.isPaused
             hasPauseIntent || hasLapIntent -> true
             hasStartIntent -> false
             else -> actionLabels.any { it.contains("pause") || it.contains("lap") }
         }
 
         var startTimeMs = System.currentTimeMillis()
-        val chronoBase = extractChronometerBase(sbn)
+        val chronoBase = timeMetric?.zeroElapsedRealtimeMs ?: extractChronometerBase(sbn)
         if (chronoBase > 0L) {
             val elapsed = SystemClock.elapsedRealtime() - chronoBase
             if (elapsed > 0L) startTimeMs = System.currentTimeMillis() - elapsed
