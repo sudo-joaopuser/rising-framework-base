@@ -571,6 +571,8 @@ constructor(
                     is IslandEvent.Call -> event.sbn.key
                     is IslandEvent.Notification -> event.sbn.key
                     is IslandEvent.PromotedOngoing -> event.sbn.key
+                    is IslandEvent.Timer -> event.notificationKey
+                    is IslandEvent.AudioRecording -> event.notificationKey
                     else -> null
                 },
             sourcePackageName = event.owner?.packageName,
