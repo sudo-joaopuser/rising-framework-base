@@ -404,6 +404,11 @@ class VehicleMotionCuesService @Inject constructor(
                 gravity[1] = values[1]
                 gravity[2] = values[2]
                 hasGravity = true
+                if (isAuto) {
+                    vehicleDetector.onGravitySample(
+                        values[0], values[1], values[2], sensorEvent.timestamp,
+                    )
+                }
                 return
             }
             Sensor.TYPE_ACCELEROMETER -> {

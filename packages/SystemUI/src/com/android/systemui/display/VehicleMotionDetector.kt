@@ -17,6 +17,7 @@
 package com.android.systemui.display
 
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.sqrt
 
 /**
@@ -25,16 +26,23 @@ import kotlin.math.sqrt
  * - **Connections** (from [VehicleConnectionMonitor]): a car stereo, Android Auto or car mode
  *   means "in a car" right away. A hands-free kit lowers the amount of evidence needed.
  * - **Vehicle vibration**: engines and road surfaces produce a small, continuous, high frequency
- *   vibration that a phone held in the hand or lying on a table does not have.
- * - **Maneuvers**: speeding up, braking and turning produce sustained (> ~1 s) horizontal
- *   accelerations, while handling the phone produces short ones that cancel out.
+ *   vibration. It is only a weak hint: a hand holding the phone or typing next to it on a table
+ *   vibrates it in a similar way.
+ * - **Maneuvers**: speeding up, braking and turning produce strong (> 1 m/s²), sustained (> 2 s)
+ *   horizontal accelerations. This is the real signal, so several are needed, pointing different
+ *   ways (speed up and brake, or turn both ways).
  * - **Walking veto**: steps (from the step detector, or strong vertical bouncing when there is
  *   none) mean the user is on foot, which clears the evidence and hides the cues.
+ * - **Handling and knock vetoes**: the linear acceleration is not measured, it is the raw
+ *   acceleration minus an estimate of gravity. Turning the phone or knocking it (a tap on the
+ *   table) throws that estimate off by a few degrees for some seconds, and 4° already reads as
+ *   0.7 m/s² of fake acceleration. Motion and vibration seen then are ignored.
  *
- * Each 15 s of vehicle vibration and each maneuver is one piece of evidence. Enough evidence
- * within two minutes enters the vehicle state; it is left when walking or after a few minutes
- * without vibration or maneuvers. All timestamps are [android.os.SystemClock.elapsedRealtimeNanos]
- * based, like sensor event timestamps. Must be used from a single thread.
+ * Entering the vehicle state needs, within three minutes, one minute of vehicle vibration and two
+ * maneuvers in different directions. The state is left when walking or after a few minutes
+ * without vibration or maneuvers. All timestamps are
+ * [android.os.SystemClock.elapsedRealtimeNanos] based, like sensor event timestamps. Must be
+ * used from a single thread.
  */
 class VehicleMotionDetector(
     private val onStateChanged: (inVehicle: Boolean, isMoving: Boolean) -> Unit,
@@ -60,7 +68,8 @@ class VehicleMotionDetector(
 
     // Sensor based vehicle state.
     private var isSensorInVehicle = false
-    private val evidenceNs = ArrayDeque<Long>()
+    private val vibrationEvidenceNs = ArrayDeque<Long>()
+    private val maneuvers = ArrayDeque<Maneuver>()
     private var lastEvidenceNs = 0L
 
     // Maneuvers (linear acceleration in the horizontal plane).
@@ -76,11 +85,28 @@ class VehicleMotionDetector(
     private var accelLowPass = 0f
     private var vibrationEnergy = 0f
     private var vibrationPeak = 0f
-    private var vibrationSinceNs = 0L
+    /** In-band vibration time not yet turned into evidence; paused, not lost, while vetoed. */
+    private var vibrationAccumNs = 0L
 
     // Walking.
     private val stepNs = ArrayDeque<Long>()
     private var lastWalkingNs = 0L
+
+    // Handling (smoothed gravity direction in device axes).
+    private var lastGravitySampleNs = 0L
+    private var smoothGravityX = 0f
+    private var smoothGravityY = 0f
+    private var smoothGravityZ = 0f
+    private var lastGravityNs = 0L
+    private var lastGravityX = 0f
+    private var lastGravityY = 0f
+    private var lastGravityZ = 0f
+    private var lastHandlingNs = 0L
+
+    // Knocks and taps (sharp spikes on the raw accelerometer).
+    private var lastShockNs = 0L
+
+    private class Maneuver(val timestampNs: Long, val lateral: Float, val longitudinal: Float)
 
     /** Clears everything, e.g. when the automatic mode is turned off. */
     fun reset() {
@@ -88,7 +114,7 @@ class VehicleMotionDetector(
         isCarConnected = false
         isHandsFreeConnected = false
         isSensorInVehicle = false
-        evidenceNs.clear()
+        clearEvidence()
         lastEvidenceNs = 0L
         stepNs.clear()
         lastWalkingNs = 0L
@@ -124,6 +150,54 @@ class VehicleMotionDetector(
     }
 
     /**
+     * Gravity (device axes). In a vehicle the phone keeps its tilt, while picking it up or turning
+     * it rotates the gravity direction. The gravity estimate lags behind that rotation, which shows
+     * up as fake linear acceleration, so the motion seen right after it is not trusted. The
+     * direction is smoothed and compared over a short window, so a phone mount shaking on a rough
+     * road is not seen as handling.
+     */
+    fun onGravitySample(x: Float, y: Float, z: Float, timestampNs: Long) {
+        val norm = sqrt(x * x + y * y + z * z)
+        if (norm < 1f) return
+        if (lastGravitySampleNs == 0L) {
+            smoothGravityX = x / norm
+            smoothGravityY = y / norm
+            smoothGravityZ = z / norm
+        } else {
+            val dt = ((timestampNs - lastGravitySampleNs) / NS_PER_S).coerceIn(0f, MAX_DT_S)
+            val alpha = dt / (GRAVITY_SMOOTH_TAU_S + dt)
+            smoothGravityX += (x / norm - smoothGravityX) * alpha
+            smoothGravityY += (y / norm - smoothGravityY) * alpha
+            smoothGravityZ += (z / norm - smoothGravityZ) * alpha
+        }
+        lastGravitySampleNs = timestampNs
+        val smoothNorm =
+            sqrt(
+                smoothGravityX * smoothGravityX +
+                    smoothGravityY * smoothGravityY +
+                    smoothGravityZ * smoothGravityZ
+            )
+        if (smoothNorm <= 0f) return
+        val ux = smoothGravityX / smoothNorm
+        val uy = smoothGravityY / smoothNorm
+        val uz = smoothGravityZ / smoothNorm
+        val elapsedNs = timestampNs - lastGravityNs
+        if (lastGravityNs != 0L && elapsedNs in 0L until HANDLING_WINDOW_NS) return
+        if (lastGravityNs != 0L && elapsedNs < HANDLING_WINDOW_NS * 2) {
+            val dot = (ux * lastGravityX + uy * lastGravityY + uz * lastGravityZ).coerceIn(-1f, 1f)
+            if (acos(dot) > HANDLING_MIN_ANGLE_RAD) {
+                lastHandlingNs = timestampNs
+                maneuverStartNs = 0L
+                maneuverCounted = false
+            }
+        }
+        lastGravityNs = timestampNs
+        lastGravityX = ux
+        lastGravityY = uy
+        lastGravityZ = uz
+    }
+
+    /**
      * Raw accelerometer sample (m/s², device axes). Used for the vehicle vibration, which does
      * not depend on how the phone is held, so the magnitude is enough.
      */
@@ -142,6 +216,13 @@ class VehicleMotionDetector(
         // most of the walking bounce.
         accelLowPass += (magnitude - accelLowPass) * (dt / (VIBRATION_HIGH_PASS_TAU_S + dt))
         val vibration = magnitude - accelLowPass
+        // A knock or tap on the phone or the table it lies on: the gravity estimate needs some
+        // seconds to settle after it, so the motion seen meanwhile is fake.
+        if (abs(vibration) > SHOCK_MIN_ACCEL) {
+            lastShockNs = timestampNs
+            maneuverStartNs = 0L
+            maneuverCounted = false
+        }
         vibrationEnergy += (vibration * vibration - vibrationEnergy) *
             (dt / (VIBRATION_ENERGY_TAU_S + dt))
         val rms = sqrt(vibrationEnergy)
@@ -152,20 +233,19 @@ class VehicleMotionDetector(
         val isSteady = rms > 0f && vibrationPeak / rms < VIBRATION_MAX_CREST
 
         val inVehicleBand = rms in VIBRATION_MIN_RMS..VIBRATION_MAX_RMS && isSteady &&
-            !isWalkingRecently(timestampNs)
+            !isWalkingRecently(timestampNs) && !isDisturbedRecently(timestampNs)
         if (inVehicleBand) {
-            if (vibrationSinceNs == 0L) {
-                vibrationSinceNs = timestampNs
-            } else if (timestampNs - vibrationSinceNs >= VIBRATION_EVIDENCE_NS) {
-                vibrationSinceNs = timestampNs
-                addEvidence(timestampNs)
+            // Accumulated rather than continuous: a phone held in a moving vehicle is moved every
+            // few seconds, and each move pauses the count.
+            vibrationAccumNs += (dt * NS_PER_S).toLong()
+            if (vibrationAccumNs >= VIBRATION_EVIDENCE_NS) {
+                vibrationAccumNs = 0L
+                addVibrationEvidence(timestampNs)
             }
             // Ongoing vibration keeps an established vehicle state alive (e.g. long highways).
             if (isSensorInVehicle) lastEvidenceNs = timestampNs
             // Rolling on the road vibrates more than an engine idling at a stop.
             if (rms >= VIBRATION_MOVING_RMS) lastMotionNs = timestampNs
-        } else {
-            vibrationSinceNs = 0L
         }
 
         checkIdleExit(timestampNs)
@@ -195,7 +275,7 @@ class VehicleMotionDetector(
             onWalking(timestampNs)
         }
 
-        if (isWalkingRecently(timestampNs)) {
+        if (isWalkingRecently(timestampNs) || isDisturbedRecently(timestampNs)) {
             maneuverStartNs = 0L
             maneuverCounted = false
         } else {
@@ -209,7 +289,13 @@ class VehicleMotionDetector(
                     timestampNs - maneuverStartNs >= MANEUVER_MIN_DURATION_NS
                 ) {
                     maneuverCounted = true
-                    addEvidence(timestampNs)
+                    addManeuver(
+                        Maneuver(
+                            timestampNs,
+                            slowLateral / horizontal,
+                            slowLongitudinal / horizontal,
+                        )
+                    )
                 }
             } else {
                 maneuverStartNs = 0L
@@ -221,41 +307,76 @@ class VehicleMotionDetector(
 
     private fun onWalking(timestampNs: Long) {
         lastWalkingNs = timestampNs
-        evidenceNs.clear()
-        vibrationSinceNs = 0L
+        clearEvidence()
         if (isSensorInVehicle) {
             isSensorInVehicle = false
         }
     }
 
-    private fun addEvidence(timestampNs: Long) {
+    private fun clearEvidence() {
+        vibrationEvidenceNs.clear()
+        maneuvers.clear()
+        vibrationAccumNs = 0L
+    }
+
+    private fun addVibrationEvidence(timestampNs: Long) {
         lastEvidenceNs = timestampNs
-        evidenceNs.addLast(timestampNs)
-        while (evidenceNs.isNotEmpty() && timestampNs - evidenceNs.first() > EVIDENCE_WINDOW_NS) {
-            evidenceNs.removeFirst()
-        }
+        vibrationEvidenceNs.addLast(timestampNs)
         maybeEnter(timestampNs)
     }
 
+    private fun addManeuver(maneuver: Maneuver) {
+        lastEvidenceNs = maneuver.timestampNs
+        maneuvers.addLast(maneuver)
+        maybeEnter(maneuver.timestampNs)
+    }
+
     private fun maybeEnter(nowNs: Long) {
-        if (isSensorInVehicle || isWalkingRecently(nowNs)) return
-        val needed = if (isHandsFreeConnected) ENTER_EVIDENCE_HANDS_FREE else ENTER_EVIDENCE
-        val recent = evidenceNs.count { nowNs - it <= EVIDENCE_WINDOW_NS }
-        if (recent >= needed) {
-            isSensorInVehicle = true
-            lastEvidenceNs = nowNs
+        while (vibrationEvidenceNs.isNotEmpty() &&
+            nowNs - vibrationEvidenceNs.first() > EVIDENCE_WINDOW_NS
+        ) {
+            vibrationEvidenceNs.removeFirst()
         }
+        while (maneuvers.isNotEmpty() && nowNs - maneuvers.first().timestampNs > EVIDENCE_WINDOW_NS) {
+            maneuvers.removeFirst()
+        }
+        if (isSensorInVehicle || isWalkingRecently(nowNs)) return
+        val neededVibration =
+            if (isHandsFreeConnected) ENTER_VIBRATION_HANDS_FREE else ENTER_VIBRATION
+        val neededManeuvers =
+            if (isHandsFreeConnected) ENTER_MANEUVERS_HANDS_FREE else ENTER_MANEUVERS
+        if (vibrationEvidenceNs.size < neededVibration || maneuvers.size < neededManeuvers) return
+        if (neededManeuvers > 1 && !hasOpposingManeuvers()) return
+        isSensorInVehicle = true
+        lastEvidenceNs = nowNs
+    }
+
+    /** Two maneuvers pointing different ways: speeding up and braking, or turning both ways. */
+    private fun hasOpposingManeuvers(): Boolean {
+        for (i in maneuvers.indices) {
+            for (j in i + 1 until maneuvers.size) {
+                val a = maneuvers[i]
+                val b = maneuvers[j]
+                if (a.lateral * b.lateral + a.longitudinal * b.longitudinal < 0f) return true
+            }
+        }
+        return false
     }
 
     private fun checkIdleExit(nowNs: Long) {
         if (isSensorInVehicle && nowNs - lastEvidenceNs > EXIT_IDLE_NS) {
             isSensorInVehicle = false
-            evidenceNs.clear()
+            clearEvidence()
         }
     }
 
     private fun isWalkingRecently(nowNs: Long): Boolean =
         lastWalkingNs != 0L && nowNs - lastWalkingNs < WALK_HOLD_NS
+
+    /** Handled or knocked recently: the gravity estimate, and so the motion, is not trusted. */
+    private fun isDisturbedRecently(nowNs: Long): Boolean =
+        (lastHandlingNs != 0L && nowNs - lastHandlingNs < HANDLING_HOLD_NS) ||
+            (lastShockNs != 0L && nowNs - lastShockNs < SHOCK_HOLD_NS)
 
     private fun update(nowNs: Long) {
         val inVehicle = (isCarConnected || isSensorInVehicle) &&
@@ -278,7 +399,10 @@ class VehicleMotionDetector(
         accelLowPass = 0f
         vibrationEnergy = 0f
         vibrationPeak = 0f
-        vibrationSinceNs = 0L
+        lastGravitySampleNs = 0L
+        lastGravityNs = 0L
+        lastHandlingNs = 0L
+        lastShockNs = 0L
     }
 
     private companion object {
@@ -297,12 +421,18 @@ class VehicleMotionDetector(
         const val VIBRATION_PEAK_TAU_S = 2.0f
         /** Peak / RMS above this means bursty spikes (screen taps, knocks), not a vehicle. */
         const val VIBRATION_MAX_CREST = 6.0f
+        /** In-band vibration time worth one piece of evidence. */
         const val VIBRATION_EVIDENCE_NS = 15_000_000_000L
+        /** A spike above this is a knock or a tap, not road vibration. */
+        const val SHOCK_MIN_ACCEL = 2.5f
+        /** Time the gravity estimate needs to settle after a knock. */
+        const val SHOCK_HOLD_NS = 8_000_000_000L
 
         // Maneuvers.
         const val MANEUVER_TAU_S = 1.0f
-        const val MANEUVER_MIN_ACCEL = 0.6f
-        const val MANEUVER_MIN_DURATION_NS = 1_500_000_000L
+        /** Above the fake acceleration of a few degrees of gravity error (4° = 0.7 m/s²). */
+        const val MANEUVER_MIN_ACCEL = 1.0f
+        const val MANEUVER_MIN_DURATION_NS = 2_000_000_000L
         /** Any sustained horizontal acceleration above this means the vehicle is moving. */
         const val MOVING_MIN_ACCEL = 0.3f
         /** Without motion for this long the vehicle is considered stopped. */
@@ -317,10 +447,24 @@ class VehicleMotionDetector(
         /** Mean squared vertical acceleration, (m/s²)², of walking (fallback without steps). */
         const val WALKING_BOUNCE_ENERGY = 2.0f
 
+        // Handling.
+        /** Smoothing of the gravity direction, so a shaking phone mount is not handling. */
+        const val GRAVITY_SMOOTH_TAU_S = 0.3f
+        /** The tilt is compared every this long. */
+        const val HANDLING_WINDOW_NS = 250_000_000L
+        /** Gravity turning more than this (4°) in one window, ~16°/s, means handling. */
+        const val HANDLING_MIN_ANGLE_RAD = 0.07f
+        /** Motion and vibration are ignored this long after the phone was handled. */
+        const val HANDLING_HOLD_NS = 5_000_000_000L
+
         // Entering / leaving.
-        const val EVIDENCE_WINDOW_NS = 120_000_000_000L
-        const val ENTER_EVIDENCE = 3
-        const val ENTER_EVIDENCE_HANDS_FREE = 1
+        const val EVIDENCE_WINDOW_NS = 180_000_000_000L
+        /** One minute of vibration and two maneuvers in different directions. */
+        const val ENTER_VIBRATION = 4
+        const val ENTER_MANEUVERS = 2
+        /** A hands-free kit is a strong hint, so half the vibration and one maneuver are enough. */
+        const val ENTER_VIBRATION_HANDS_FREE = 2
+        const val ENTER_MANEUVERS_HANDS_FREE = 1
         const val EXIT_IDLE_NS = 240_000_000_000L
     }
 }
