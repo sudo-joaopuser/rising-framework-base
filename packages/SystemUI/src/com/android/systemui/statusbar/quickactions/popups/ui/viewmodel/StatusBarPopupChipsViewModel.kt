@@ -387,9 +387,18 @@ constructor(
                         }
                         .toSet(),
                 isScreenRecordingShown =
-                    visiblePopupChips.any { it.chipId == QuickActionChipId.ScreenRecord },
-                notificationKeys = visiblePopupChips.mapNotNull { it.sourceNotificationKey }.toSet(),
+                    ownedPopupChips.any { it.chipId == QuickActionChipId.ScreenRecord },
+                notificationKeys = ownedPopupChips.mapNotNull { it.sourceNotificationKey }.toSet(),
             )
+
+    /**
+     * Every chip handled by the island, including the ones it is not showing because their app or
+     * the shade is in front. Keeps the AOSP chips hidden until the island shows them again.
+     */
+    private val ownedPopupChips: List<QuickActionChipModel.PopupChip> by derivedStateOf {
+        if (!isDynamicIslandEnabled || (isOnLockscreen && !isLockscreenEnabled)) emptyList()
+        else eventChips(candidateEventChips).toList()
+    }
 
     private fun hiddenByForeground(chip: QuickActionChipModel.PopupChip): Boolean {
         if (isOnLockscreen ||
