@@ -164,9 +164,6 @@ constructor(
                     }
                 }
 
-                _callEvents.value =
-                    _callEvents.value.filter { it.sbn.key != sbn.key }
-
                 _promotedOngoingEvents.value =
                     _promotedOngoingEvents.value.filter { it.sbn.key != sbn.key }
 
@@ -176,6 +173,7 @@ constructor(
                 if (_nowPlayingEvent.value?.key == sbn.key) {
                     _nowPlayingEvent.value = null
                 }
+                _callEvents.value = _callEvents.value.filterNot { it.sbn.key == sbn.key }
 
                 _notificationEvents.value =
                     _notificationEvents.value.filter { it.sbn.key != sbn.key }
@@ -581,11 +579,11 @@ constructor(
         _timerEvent.value = null
         _stopwatchEvent.value = null
         _alarmEvent.value = null
-        _callEvents.value = emptyList()
         _notificationEvents.value = emptyList()
         _promotedOngoingEvents.value = emptyList()
         _sportsEvents.value = emptyList()
         _nowPlayingEvent.value = null
+        _callEvents.value = emptyList()
         _audioRecordingEvent.value = null
         recorderPackage = null
         recorderNotifKey = null
@@ -599,6 +597,10 @@ constructor(
         recorderNotifKey = null
         pauseStartMs = 0L
         accumulatedPauseMs = 0L
+    }
+
+    fun clearCall(key: String) {
+        _callEvents.value = _callEvents.value.filterNot { it.sbn.key == key }
     }
 
     fun dismissNotification(event: IslandEvent.Notification) {
@@ -627,10 +629,6 @@ constructor(
 
     fun clearAlarm() {
         _alarmEvent.value = null
-    }
-
-    fun clearCall(key: String) {
-        _callEvents.value = _callEvents.value.filter { it.sbn.key != key }
     }
 
     private fun handleTimer(

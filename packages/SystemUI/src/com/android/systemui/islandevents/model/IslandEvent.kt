@@ -104,7 +104,7 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
             batteryLevel >= 0 -> "$batteryLevel%"
             else -> null
         }
-
+        // Keep deviceImage in comparisons: Fast Pair metadata can arrive after connection.
         override fun withoutDrawables() = copy(deviceIcon = null)
     }
 
@@ -220,7 +220,6 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
             get() = sbn?.let(::IslandEventOwner)
 
         override val behavior = EventBehavior(autoDismissMs = null)
-
         override fun withoutDrawables() = copy(appIcon = null, albumArt = null)
     }
 
@@ -361,7 +360,6 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val groupKey: String? = null,
         val isGroupSummary: Boolean = false,
         val notificationImage: Drawable? = null,
-        val callStartTimeMs: Long = 0L,
         val createdAt: Long = System.currentTimeMillis(),
         val isRedacted: Boolean = false,
     ) : IslandEvent(priority = NOTIFICATION_STALE_PRIORITY, id = "notification_${sbn.key}") {
@@ -404,11 +402,11 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
     override fun compareTo(other: IslandEvent): Int = other.priority - this.priority
 }
 
-internal fun priorityForAospChipKey(key: String): Int =
-    when {
-        key.startsWith("callChip-") -> 88
-        key == "ScreenRecord" -> 90
-        key == "ShareToApp" -> 86
-        key == "CastToOtherDevice" -> 82
-        else -> 70
-    }
+internal fun priorityForAospChipKey(key: String): Int = when {
+    key.startsWith("callChip-") -> 88
+    key == "ScreenRecord" -> 90
+    key == "ShareToApp" -> 86
+    key == "CastToOtherDevice" -> 82
+    else -> 70
+}
+
