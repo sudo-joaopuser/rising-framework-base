@@ -177,27 +177,33 @@ private fun Popup(chip: QuickActionChipModel.PopupChip, modifier: Modifier = Mod
             )
         }
 
+    val isMediaChip = chip.chipId == QuickActionChipId.MediaControl
+    val chipContent =
+        chip.callStartTimeMs?.let { ChipContent.Text(rememberCallDurationText(it)) }
+            ?: chip.chipContent
     if (chip.chipId == QuickActionChipId.ShareScreenPrivacyIndicator) {
         QuickActionChip(
             modifier = positionedModifier,
             isSelected = chip.isPopupShown,
-            chipContent = chip.chipContent,
+            chipContent = chipContent,
             icons = chip.icons,
             colors = chip.colors,
             contentDescription = chip.contentDescription,
             onClick = { chip.togglePopup(context, RectF(boundsCache)) },
             cornerRadius = 16.dp,
             horizontalPadding = PaddingValues(horizontal = 8.dp),
+            isMediaChip = isMediaChip,
         )
     } else {
         QuickActionChip(
             modifier = positionedModifier,
             isSelected = chip.isPopupShown,
-            chipContent = chip.chipContent,
+            chipContent = chipContent,
             icons = chip.icons,
             colors = chip.colors,
             contentDescription = chip.contentDescription,
             onClick = { chip.togglePopup(context, RectF(boundsCache)) },
+            isMediaChip = isMediaChip,
         )
     }
 }

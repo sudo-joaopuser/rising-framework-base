@@ -16,111 +16,135 @@
 
 package com.android.systemui.statusbar.quickactions.media.ui.viewmodel
 
-import android.content.Context
+import androidx.compose.runtime.getValue
 import com.android.systemui.common.shared.model.ContentDescription
 import com.android.systemui.common.shared.model.Icon
-import com.android.systemui.dagger.qualifiers.Application
-import com.android.systemui.lifecycle.HydratedActivatable
-import com.android.systemui.res.R
+import com.android.systemui.lifecycle.ExclusiveActivatable
+import com.android.systemui.lifecycle.Hydrator
+import com.android.systemui.media.controls.shared.MediaSeekBarStyle
+import com.android.systemui.media.dialog.MediaOutputDialogManager
 import com.android.systemui.statusbar.quickactions.media.domain.interactor.MediaControlChipInteractor
 import com.android.systemui.statusbar.quickactions.media.shared.model.MediaControlChipModel
-import com.android.systemui.statusbar.quickactions.popups.ui.viewmodel.StatusBarPopupChipViewModel
-import com.android.systemui.statusbar.quickactions.shared.model.ChipContent
 import com.android.systemui.statusbar.quickactions.shared.model.ChipIcon
+import com.android.systemui.statusbar.quickactions.ui.compose.ChipColors
+import com.android.systemui.statusbar.quickactions.shared.model.ChipContent
 import com.android.systemui.statusbar.quickactions.shared.model.QuickActionChipId
 import com.android.systemui.statusbar.quickactions.shared.model.QuickActionChipModel
+import com.android.systemui.statusbar.quickactions.shared.model.PopupContentModel
+import com.android.systemui.statusbar.quickactions.popups.ui.viewmodel.StatusBarPopupChipViewModel
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
-import kotlinx.coroutines.flow.map
+import java.util.Locale
+import kotlinx.coroutines.flow.combine
 
 /**
  * [StatusBarPopupChipViewModel] for a media control chip in the status bar. This view model is
- * responsible for converting the [MediaControlChipModel] to a [QuickActionChipModel] that can be
- * used to display a media control chip.
+ * responsible for converting the [MediaControlChipModel] to a [QuickActionChipModel] that can be used to
+ * display a media control chip.
  */
 class MediaControlChipViewModel
 @AssistedInject
 constructor(
-    @Application private val applicationContext: Context,
     mediaControlChipInteractor: MediaControlChipInteractor,
-    private val popupViewModelFactory: MediaControlPopupViewModel.Factory,
-) : StatusBarPopupChipViewModel, HydratedActivatable() {
-
+    private val mediaOutputDialogManager: MediaOutputDialogManager,
+) : StatusBarPopupChipViewModel, ExclusiveActivatable() {
+    private val hydrator: Hydrator = Hydrator("MediaControlChipViewModel.hydrator")
     /**
-     * A snapshot [State] of the current [QuickActionChipModel]. This emits a new
-     * [QuickActionChipModel] whenever the underlying [MediaControlChipModel] changes.
+     * A snapshot [State] of the current [QuickActionChipModel]. This emits a new [QuickActionChipModel]
+     * whenever the underlying [MediaControlChipModel] changes.
      */
     override val chip: QuickActionChipModel by
-        mediaControlChipInteractor.mediaControlChipModel
-            .map { model -> toPopupChipModel(model) }
-            .hydratedStateOf(
-                initialValue = QuickActionChipModel.Hidden(QuickActionChipId.MediaControl)
-            )
+        hydrator.hydratedStateOf(
+            traceName = "chip",
+            initialValue = QuickActionChipModel.Hidden(QuickActionChipId.MediaControl),
+            source =
+                combine(
+                    mediaControlChipInteractor.mediaControlChipModel,
+                    mediaControlChipInteractor.mediaSeekBarStyle,
+                    mediaControlChipInteractor.useRedesignedMedia,
+                ) { model, seekBarStyle, useRedesignedMedia ->
+                    toPopupChipModel(model, seekBarStyle, useRedesignedMedia)
+                },
+        )
 
-    private fun toPopupChipModel(model: MediaControlChipModel?): QuickActionChipModel {
+    override suspend fun onActivated(): Nothing {
+        hydrator.activate()
+    }
+
+    private fun toPopupChipModel(
+        model: MediaControlChipModel?,
+        seekBarStyle: MediaSeekBarStyle,
+        useRedesignedMedia: Boolean,
+    ): QuickActionChipModel {
         if (model == null || model.songName.isNullOrEmpty()) {
             return QuickActionChipModel.Hidden(QuickActionChipId.MediaControl)
         }
 
         val contentDescription = model.appName?.let { ContentDescription.Loaded(description = it) }
-
-        val waveformIcon =
-            Icon.Resource(
-                resId = R.drawable.ic_music_visualizer,
-                contentDescription = contentDescription,
-            )
-
+        val defaultIcon =
+            model.artworkIcon
+                ?: model.appIcon
+                ?: Icon.Resource(
+                    resId = com.android.internal.R.drawable.ic_audio_media,
+                    contentDescription = contentDescription,
+                )
         return QuickActionChipModel.PopupChip(
             chipId = QuickActionChipId.MediaControl,
-            icons = listOf(model.createIcon()),
-            chipContent = ChipContent.IconOnly(waveformIcon),
-            popupViewModelFactory = popupViewModelFactory,
+            icons = listOf(ChipIcon(icon = defaultIcon)),
+            chipContent =
+                ChipContent.Text(
+                    normalizeSongTitle(model.songName.toString(), model.artistName?.toString())
+                ),
+            colors = ChipColors.DynamicIsland,
+            popupContent =
+                PopupContentModel.Media(
+                    model.copy(
+                        openOutput =
+                            model.packageName?.let { packageName ->
+                                {
+                                    mediaOutputDialogManager.createAndShow(
+                                        packageName = packageName,
+                                        aboveStatusBar = true,
+                                        userHandle =
+                                            model.sourceUserId?.let { android.os.UserHandle.of(it) },
+                                    )
+                                }
+                            }
+                    ),
+                    seekBarStyle,
+                    useRedesignedMedia,
+                ),
         )
     }
 
-    private fun MediaControlChipModel.createIcon(): ChipIcon {
-        val playOrPause = playOrPause ?: return getDefaultIcon()
-        val icon = playOrPause.icon ?: return getDefaultIcon()
-        val action = playOrPause.action ?: return getDefaultIcon()
-
-        // This creates a separate copy of the icon so it can be styled individually for the media
-        // chip
-        val copyIcon = icon.constantState?.newDrawable()?.mutate() ?: icon
-
-        val contentDescription =
-            ContentDescription.Loaded(description = playOrPause.contentDescription.toString())
-
-        return ChipIcon(
-            icon = Icon.Loaded(drawable = copyIcon, contentDescription = contentDescription),
-            onClick = { action.run() },
-            isHighlighted = true,
-        )
-    }
-
-    /** fallback in case [MediaControlChipModel.playOrPause] is incomplete */
-    private fun MediaControlChipModel.getDefaultIcon(): ChipIcon {
-        val contentDescription = appName?.let { ContentDescription.Loaded(description = it) }
-
-        val defaultIcon =
-            when (this) {
-                is MediaControlChipModel.Legacy -> {
-                    appIcon?.loadDrawable(applicationContext)?.let {
-                        Icon.Loaded(drawable = it, contentDescription = contentDescription)
-                    }
-                        ?: Icon.Resource(
-                            resId = com.android.internal.R.drawable.ic_audio_media,
-                            contentDescription = contentDescription,
-                        )
-                }
-
-                is MediaControlChipModel.Compose -> appIcon
-            }
-
-        return ChipIcon(icon = defaultIcon)
-    }
 
     @AssistedFactory
     interface Factory {
         fun create(): MediaControlChipViewModel
+    }
+
+    private fun normalizeSongTitle(title: String, artist: String?): String {
+        if (title.isBlank()) return title
+        val separatorRegex = Regex("\\s*[-–—|•]\\s*")
+        val parts = title.split(separatorRegex, limit = 2)
+        if (parts.size != 2) return title
+
+        val left = parts[0].trim()
+        val right = parts[1].trim()
+        if (left.isBlank() || right.isBlank()) return title
+
+        val artistKey = artist?.toComparableKey() ?: return title
+        val leftKey = left.toComparableKey()
+        val rightKey = right.toComparableKey()
+
+        return when {
+            leftKey.contains(artistKey) -> right
+            rightKey.contains(artistKey) -> left
+            else -> title
+        }
+    }
+
+    private fun String.toComparableKey(): String {
+        return lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), " ").trim()
     }
 }

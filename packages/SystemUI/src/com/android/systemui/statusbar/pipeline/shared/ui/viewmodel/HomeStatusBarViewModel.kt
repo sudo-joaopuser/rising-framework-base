@@ -83,8 +83,8 @@ import com.android.systemui.statusbar.pipeline.shared.ui.model.SystemInfoCombine
 import com.android.systemui.statusbar.pipeline.shared.ui.model.VisibilityModel
 import com.android.systemui.statusbar.policy.domain.interactor.DeviceProvisioningInteractor
 import com.android.systemui.statusbar.quickactions.ime.domain.interactor.ImeIndicatorChipInteractor
-import com.android.systemui.statusbar.quickactions.popups.StatusBarPopupChips
 import com.android.systemui.statusbar.quickactions.popups.ui.viewmodel.StatusBarPopupChipsViewModel
+import com.android.systemui.statusbar.quickactions.popups.ui.viewmodel.StatusBarPopupChipsViewModelStore
 import com.android.systemui.statusbar.quickactions.shared.model.QuickActionChipModel
 import com.android.systemui.statusbar.systemstatusicons.domain.interactor.SystemStatusIconBlocklistInteractor
 import com.android.systemui.statusbar.systemstatusicons.ui.viewmodel.SystemStatusIconsViewModel
@@ -196,6 +196,19 @@ interface HomeStatusBarViewModel : Activatable {
     /** The popup chips that should be shown on the right-hand side of the status bar. */
     val popupChips: List<QuickActionChipModel>
 
+    /** The chips shown in the Lunaris Bar dynamic island. */
+    val dynamicIslandChips: List<QuickActionChipModel.PopupChip>
+        get() = emptyList()
+
+    val collapsePopupChips: Boolean
+        get() = false
+
+    val mediaTransitionChip: QuickActionChipModel.PopupChip?
+        get() = null
+
+    val eventTransitionChip: QuickActionChipModel.PopupChip?
+        get() = null
+
     /**
      * True if the status bar should be visible.
      *
@@ -302,7 +315,8 @@ constructor(
     private val imeIndicatorChipInteractor: ImeIndicatorChipInteractor,
     shareToAppChipViewModel: ShareToAppChipViewModel,
     @DisplayAware private val ongoingActivityChipsViewModel: OngoingActivityChipsViewModel,
-    statusBarPopupChipsViewModelFactory: StatusBarPopupChipsViewModel.Factory,
+    statusBarPopupChipsViewModelStore: StatusBarPopupChipsViewModelStore,
+    private val statusBarPopupChipsViewModelFactory: StatusBarPopupChipsViewModel.Factory,
     @DisplayAware animations: SystemStatusEventAnimationInteractor,
     @DisplayAware statusBarContentInsetsViewModel: StatusBarContentInsetsViewModel,
     @DisplayAware bgDisplayScope: CoroutineScope,
@@ -317,8 +331,12 @@ constructor(
     val logger = loggerFactory.getOrCreate(logBufferName(thisDisplayId), 60)
     val tableLogger = tableLoggerFactory.getOrCreate(tableLogBufferName(thisDisplayId), 200)
 
+    // The store keeps one activated view model per display, shared with the lock screen island.
     private val statusBarPopupChips by lazy {
-        statusBarPopupChipsViewModelFactory.create(thisDisplayId)
+        statusBarPopupChipsViewModelStore.forDisplay(
+            thisDisplayId,
+            statusBarPopupChipsViewModelFactory,
+        )
     }
 
     override val systemStatusIconBlockListInteractor: SystemStatusIconBlocklistInteractor =
@@ -351,6 +369,18 @@ constructor(
 
     override val popupChips
         get() = statusBarPopupChips.shownQuickActionChips
+
+    override val dynamicIslandChips
+        get() = statusBarPopupChips.shownPopupChips
+
+    override val collapsePopupChips
+        get() = statusBarPopupChips.isShadeVisible
+
+    override val mediaTransitionChip
+        get() = statusBarPopupChips.mediaTransitionChip
+
+    override val eventTransitionChip
+        get() = statusBarPopupChips.eventTransitionChip
 
     override val areNotificationsLightsOut: Flow<Boolean> =
         combine(
@@ -690,9 +720,6 @@ constructor(
 
     override suspend fun onActivated() {
         coroutineScope {
-            if (StatusBarPopupChips.isEnabled) {
-                launch { statusBarPopupChips.activate() }
-            }
             launch { uiEventLogger.hydrateUiEventLogging(chipsFlow = chipsVisibilityModel) }
             awaitCancellation()
         }
