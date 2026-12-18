@@ -345,8 +345,6 @@ fun StatusBarRoot(
                             StatusBarDynamicIslandContainer(
                                 chips = statusBarViewModel.dynamicIslandChips,
                                 collapseForShade = statusBarViewModel.collapsePopupChips,
-                                mediaTransitionChip = statusBarViewModel.mediaTransitionChip,
-                                eventTransitionChip = statusBarViewModel.eventTransitionChip,
                                 onMediaControlPopupVisibilityChanged = {},
                                 onIslandBoundsChanged = iconFader::update,
                                 onIslandSwipeBoundsChanged = { bounds ->
