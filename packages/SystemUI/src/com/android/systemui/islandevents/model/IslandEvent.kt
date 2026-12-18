@@ -55,6 +55,7 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val appIcon: Drawable? = null,
         val pausedDurationMs: Long = 0L,
         override val owner: IslandEventOwner? = null,
+        val notificationKey: String? = null,
     ) : IslandEvent(priority = 84, id = "audio_recording") {
         override fun withoutDrawables() = copy(appIcon = null)
     }
@@ -233,6 +234,7 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val isPaused: Boolean = false,
         val actions: List<NotificationAction> = emptyList(),
         override val owner: IslandEventOwner? = null,
+        val notificationKey: String? = null,
     ) : IslandEvent(priority = 45, id = "timer") {
         override fun withoutDrawables() = copy(appIcon = null)
     }
