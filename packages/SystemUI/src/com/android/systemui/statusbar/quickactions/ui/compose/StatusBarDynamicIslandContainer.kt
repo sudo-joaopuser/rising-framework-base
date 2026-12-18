@@ -678,9 +678,24 @@ private fun LunarisBarContainer(
 
         if (selectedChip == null) return@Box
         // Recreated each time the island comes back, e.g. when the app of its only chip is closed.
-        val entrance = remember { Animatable(if (settings.isReducedMotion) 1f else 0.3f) }
+        // Grow it out of the camera cutout to both sides, as when the shade closes.
+        val entrance = remember {
+            Animatable(
+                if (settings.isReducedMotion || !ValueAnimator.areAnimatorsEnabled()) 1f else 0f
+            )
+        }
         LaunchedEffect(Unit) {
-            entrance.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 480f))
+            entrance.animateTo(
+                1f,
+                tween(
+                    durationMillis =
+                        (320 / settings.animationSpeed.coerceAtLeast(0.1f)).toInt(),
+                    easing = FastOutSlowInEasing,
+                ),
+            )
+        }
+        val entranceReveal = remember(pillReveal) {
+            derivedStateOf { minOf(pillReveal.value, entrance.value) }
         }
         if ((minimized || showArcs) && camera != null && !collapseForShade) {
             MinimizedIsland(
@@ -702,7 +717,7 @@ private fun LunarisBarContainer(
             alignment,
             settings,
             hostLeft,
-            reveal = pillReveal,
+            reveal = entranceReveal,
             collapseBounds = displayCutout.cutoutBounds,
         ) {
             if (state.useOriginalMotion) {
@@ -912,7 +927,6 @@ private fun LunarisBarContainer(
 
                     LunarisBarChip(
                         viewModel = launchableChip,
-                        entrance = entrance.asState(),
                         collapseForShade = collapseForShade || minimized,
                         shadeReveal = shadeReveal,
                         popupAttached =
