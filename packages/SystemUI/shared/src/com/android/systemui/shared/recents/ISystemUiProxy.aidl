@@ -215,5 +215,7 @@ interface ISystemUiProxy {
     /** Ask SystemUI to show the selected custom Recents implementation. */
     oneway void showCustomRecents() = 64;
 
-    // Next id = 65
+    Rect getLunarisBarTarget(String packageName, int userId, int displayId, int rotation) = 65;
+
+    // Next id = 66
 }

@@ -518,6 +518,7 @@ public class SystemUIApplicationImpl extends SystemUIApplication implements
 
     @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
         if (mServicesStarted.get()) {
             ConfigurationForwarder configForwarder = mSysUIComponent.getConfigurationForwarder();
             if (Trace.isEnabled()) {

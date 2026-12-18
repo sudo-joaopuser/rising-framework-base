@@ -56,6 +56,7 @@ import com.android.systemui.res.R
 import com.android.systemui.statusbar.pipeline.mobile.domain.model.SignalIconModel
 import com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MobileIconState
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.ActivityIndicators
+import com.android.systemui.statusbar.quickactions.ui.compose.dynamicIslandIconFade
 
 /** Composable for displaying a single mobile icon. */
 @Composable
@@ -98,7 +99,7 @@ private fun MobileIcon(state: MobileIconState, iconModel: SignalIconModel.Cellul
     val spacing = with(LocalDensity.current) { MobileIconDimensions.IconSpacingSp.toDp() }
 
     if (activityContainerVisible) {
-        Column {
+        Column(modifier = Modifier.dynamicIslandIconFade()) {
             ActivityIndicators(
                 isActivityInVisible = activityInVisible,
                 isActivityOutVisible = activityOutVisible,
@@ -109,7 +110,10 @@ private fun MobileIcon(state: MobileIconState, iconModel: SignalIconModel.Cellul
 
     networkTypeIcon?.let { networkIcon ->
         val height = with(LocalDensity.current) { MobileIconDimensions.IconHeightSp.toDp() }
-        Box(modifier = Modifier.height(height), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier.height(height).dynamicIslandIconFade(),
+            contentAlignment = Alignment.Center,
+        ) {
             Image(
                 painter = painterResource(networkIcon.resId),
                 contentDescription = networkIcon.contentDescription?.load(),
@@ -122,7 +126,11 @@ private fun MobileIcon(state: MobileIconState, iconModel: SignalIconModel.Cellul
 
     Spacer(Modifier.size(spacing))
 
-    MobileSignalIcon(viewModel = iconModel, color = contentColor)
+    MobileSignalIcon(
+        viewModel = iconModel,
+        color = contentColor,
+        modifier = Modifier.dynamicIslandIconFade(),
+    )
 
     if (roaming) {
         Spacer(Modifier.size(spacing))
@@ -133,7 +141,7 @@ private fun MobileIcon(state: MobileIconState, iconModel: SignalIconModel.Cellul
         Image(
             painter = painterResource(R.drawable.stat_sys_roaming_updated),
             contentDescription = stringResource(R.string.data_connection_roaming),
-            modifier = Modifier.height(height).offset(y = paddingTop),
+            modifier = Modifier.height(height).offset(y = paddingTop).dynamicIslandIconFade(),
             colorFilter = ColorFilter.tint(contentColor, BlendMode.SrcIn),
             contentScale = ContentScale.FillHeight,
         )
