@@ -109,6 +109,7 @@ constructor(
         val castToOtherDevice: OngoingActivityChipModel = OngoingActivityChipModel.Inactive(),
         val call: OngoingActivityChipModel = OngoingActivityChipModel.Inactive(),
         val notifs: List<OngoingActivityChipModel.Active> = emptyList(),
+        val notifsInIsland: List<OngoingActivityChipModel.Inactive> = emptyList(),
     )
 
     /** Bundles all the incoming chips into one object to easily pass to various flows. */
@@ -156,6 +157,8 @@ constructor(
                 val island = states[displayId] ?: DynamicIslandState()
                 val callKey = (bundle.call as? OngoingActivityChipModel.Active)?.key
                     ?.removePrefix(CallChipViewModel.KEY_PREFIX)
+                val islandKeys = island.callNotificationKeys + island.notificationKeys
+                val (notifsInIsland, notifs) = bundle.notifs.partition { it.key in islandKeys }
                 bundle.copy(
                     screenRecord = if (island.isScreenRecordingShown) {
                         OngoingActivityChipModel.Inactive(shouldAnimate = false)
@@ -163,14 +166,18 @@ constructor(
                     shareToApp = if (island.isScreenRecordingShown) {
                         OngoingActivityChipModel.Inactive(shouldAnimate = false)
                     } else bundle.shareToApp,
-                    call = if (callKey != null && callKey in island.callNotificationKeys) {
+                    call = if (callKey != null && callKey in islandKeys) {
                         OngoingActivityChipModel.Inactive(
                             shouldAnimate = false,
                             transitionManager = bundle.call.transitionManager,
                         )
                     } else bundle.call,
-                    notifs = bundle.notifs.filterNot {
-                        it.key in island.callNotificationKeys || it.key in island.notificationKeys
+                    notifs = notifs,
+                    notifsInIsland = notifsInIsland.map {
+                        OngoingActivityChipModel.Inactive(
+                            shouldAnimate = false,
+                            transitionManager = it.transitionManager,
+                        )
                     },
                 )
             }
@@ -376,6 +383,8 @@ constructor(
                 is OngoingActivityChipModel.Inactive -> inactiveChips.add(chip)
             }
         }
+
+        inactiveChips.addAll(bundle.notifsInIsland)
 
         return MultipleOngoingActivityChipsModel(activeChips, overflowChips, inactiveChips)
     }
