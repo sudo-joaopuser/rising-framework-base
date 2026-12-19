@@ -492,6 +492,8 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
                         mNotificationStackScrollLayoutController.getView().setTranslationX(
                                 -mQsFrame.getWidth() * progress);
                         mQs.setPanelSwipeProgress(progress);
+                        // Before the expansion reset below, so the header does not jump.
+                        mShadeHeaderController.setPanelSwipeProgress(progress);
                         mQs.setForceQsEvent(false);
                         setTracking(false);
                         mConflictingExpansionGesture = false;
@@ -521,6 +523,7 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
                             return;
                         }
                         mQs.setPanelSwipeProgress(progress);
+                        mShadeHeaderController.setPanelSwipeProgress(progress);
                         mNotificationStackScrollLayoutController.getView().setTranslationX(
                                 -mQsFrame.getWidth() * progress);
                         mNotificationStackScrollLayoutController.setPanelSwipeProgress(
@@ -539,6 +542,8 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
                             updateExpansion();
                             mQs.setPanelSwipeProgress(-1f);
                         }
+                        // After the expansion is set, so the header hands over without a jump.
+                        mShadeHeaderController.setPanelSwipeProgress(-1f);
                         mNotificationStackScrollLayoutController.getView().setTranslationX(0f);
                         mNotificationStackScrollLayoutController.setPanelSwipeInProgress(false);
                         mPanelSwipeInProgress = false;
