@@ -677,6 +677,11 @@ private fun LunarisBarContainer(
             }
 
         if (selectedChip == null) return@Box
+        // Recreated each time the island comes back, e.g. when the app of its only chip is closed.
+        val entrance = remember { Animatable(if (settings.isReducedMotion) 1f else 0.3f) }
+        LaunchedEffect(Unit) {
+            entrance.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 480f))
+        }
         if ((minimized || showArcs) && camera != null && !collapseForShade) {
             MinimizedIsland(
                 camera = camera,
@@ -907,6 +912,7 @@ private fun LunarisBarContainer(
 
                     LunarisBarChip(
                         viewModel = launchableChip,
+                        entrance = entrance.asState(),
                         collapseForShade = collapseForShade || minimized,
                         shadeReveal = shadeReveal,
                         popupAttached =
