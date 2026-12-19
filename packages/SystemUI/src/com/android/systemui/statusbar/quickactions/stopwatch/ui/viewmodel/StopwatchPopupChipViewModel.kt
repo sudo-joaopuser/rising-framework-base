@@ -30,6 +30,7 @@ import com.android.systemui.ActivityIntentHelper
 import com.android.systemui.common.shared.model.ContentDescription
 import com.android.systemui.common.shared.model.Icon
 import com.android.systemui.dagger.qualifiers.Application
+import com.android.systemui.islandevents.shared.NotificationTimeMetric
 import com.android.systemui.lifecycle.ExclusiveActivatable
 import com.android.systemui.lifecycle.Hydrator
 import com.android.systemui.plugins.ActivityStarter
@@ -164,6 +165,7 @@ constructor(
 
         return QuickActionChipModel.PopupChip(
             chipId = QuickActionChipId.Stopwatch,
+            sourceNotificationKey = model.sourceNotificationKey,
             sourcePackageName = model.sourcePackageName,
             sourceUserId = model.sourceUserId,
             icons = listOfNotNull(model.icon?.let { ChipIcon(icon = it, onClick = model.onOpen) }),
@@ -187,15 +189,20 @@ private fun NotificationEntry.toStopwatchModel(
     lockscreenUserManager: NotificationLockscreenUserManager,
     keyguardStateController: KeyguardStateController,
 ): StopwatchPopupModel? {
-    if (!isStopwatchCandidate()) {
+    val notification = sbn.notification
+    val timeMetric = NotificationTimeMetric.from(context, notification)
+    if (!isStopwatchCandidate(timeMetric)) {
         return null
     }
 
-    val notification = sbn.notification
-    val chronometer = extractChronometerSnapshot(context) ?: return null
+    val chronometer =
+        timeMetric?.let { ChronometerSnapshot(it.zeroElapsedRealtimeMs, it.isTimer, "") }
+            ?: extractChronometerSnapshot(context)
+            ?: return null
     if (chronometer.isCountDown) {
         return null
     }
+    val isRunning = timeMetric?.isPaused?.not() ?: isRunning(notification)
 
     val appLabel = resolveAppLabel(context, sbn.packageName)
     val fallbackIcon =
@@ -207,15 +214,14 @@ private fun NotificationEntry.toStopwatchModel(
     return StopwatchPopupModel(
         sourcePackageName = sbn.packageName,
         sourceUserId = sbn.userId,
+        sourceNotificationKey = sbn.key,
         icon = fallbackIcon,
         title = context.getString(R.string.dynamic_island_stopwatch_title),
         subtitle = appLabel.takeUnless { it.isBlank() },
         baseElapsedRealtimeMs = chronometer.baseElapsedRealtimeMs,
-        isRunning = isRunning(notification),
+        isRunning = isRunning,
         elapsedTimeText =
-            chronometer.elapsedText.takeUnless {
-                isRunning(notification) || chronometer.elapsedText.isBlank()
-            },
+            chronometer.elapsedText.takeUnless { isRunning || chronometer.elapsedText.isBlank() },
         onOpen =
             sbn.notification.contentIntent?.toActivityLaunchAction(
                 activityStarter = activityStarter,
@@ -223,12 +229,19 @@ private fun NotificationEntry.toStopwatchModel(
                 lockscreenUserManager = lockscreenUserManager,
                 keyguardStateController = keyguardStateController,
             ),
-        actions = notification.toStopwatchActions(context),
+        actions = notification.toStopwatchActions(context, isRunning),
     )
 }
 
-internal fun NotificationEntry.isStopwatchCandidate(): Boolean {
+internal fun NotificationEntry.isStopwatchCandidate(
+    timeMetric: NotificationTimeMetric? = null
+): Boolean {
     val notification = sbn.notification
+    if (timeMetric != null) {
+        return !timeMetric.isTimer &&
+            (notification.category == Notification.CATEGORY_STOPWATCH ||
+                sbn.packageName.contains("clock", ignoreCase = true))
+    }
     if (notification.contentIntent == null) {
         return false
     }
@@ -337,13 +350,16 @@ private fun resolveAppLabel(context: Context?, packageName: String): String {
         ?: packageName
 }
 
-private fun Notification.toStopwatchActions(context: Context): List<PopupActionModel> {
+private fun Notification.toStopwatchActions(
+    context: Context,
+    isRunning: Boolean,
+): List<PopupActionModel> {
     val actions = actions.orEmpty()
     if (actions.isEmpty()) {
         return emptyList()
     }
 
-    return if (isRunning(this)) {
+    return if (isRunning) {
         buildList {
             actions.getOrNull(0)?.actionIntent?.toSendAction()?.let {
                 add(PopupActionModel(context.getString(R.string.controls_media_button_pause), it))
