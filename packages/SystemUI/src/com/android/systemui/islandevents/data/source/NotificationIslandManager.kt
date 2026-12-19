@@ -1,6 +1,7 @@
 package com.android.systemui.islandevents.data.source
 
 import android.app.Notification
+import android.app.Person
 import android.content.Context
 import com.android.systemui.res.R
 import android.graphics.Bitmap
@@ -17,12 +18,16 @@ import android.view.ViewGroup
 import android.widget.Chronometer
 import android.widget.FrameLayout
 import com.android.systemui.islandevents.model.IslandEvent
+import com.android.systemui.islandevents.model.IslandEventOwner
 import com.android.systemui.islandevents.model.RecordingState
+import com.android.systemui.islandevents.shared.CallNotificationInfo
+import com.android.systemui.islandevents.shared.isSportsNotification
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.util.ScrimUtils
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,27 +46,6 @@ constructor(
 
         private val CLOCK_PACKAGES = setOf("com.google.android.deskclock", "com.android.deskclock")
         private val ALARM_PACKAGES = setOf("com.google.android.deskclock", "com.android.deskclock")
-
-        private const val GOOGLE_PACKAGE = "com.google.android.googlequicksearchbox"
-        private val SPORTS_PACKAGES = setOf(
-            "com.espn.score_center",
-            "com.fivemobile.thescore",
-            "com.yahoo.mobile.client.android.sportacular",
-            "com.sofascore.app",
-            "com.fotmob",
-            "com.foxsports.android",
-            "com.cbs.sports.android",
-            "com.bleacherreport.android.teamstream",
-            "com.nbaimd.gametime.nba2011",
-            "com.nfl.fantasy.core",
-            "com.mlb.atbat",
-            "com.nhl.gc1112.free",
-            "livescore.livesportsmedia.com",
-            "com.flashscore.en",
-            "com.365scores.android",
-            "lunosoftware.sportsalerts",
-            "com.onefootball.brasil",
-        )
 
         private val SCORE_PATTERN =
             Regex("""(.+?)\s+(\d+)\s*[-–—:]\s*(\d+)\s+(.+)""")
@@ -127,8 +111,11 @@ constructor(
 
     private var accumulatedPauseMs: Long = 0L
 
-    val notificationFlow = MutableSharedFlow<IslandEvent.Notification>(extraBufferCapacity = 16)
-    val notificationRemovedFlow = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val notificationFlow = MutableSharedFlow<IslandEvent.Notification>(
+        extraBufferCapacity = 16,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    private val activeNotifications = mutableMapOf<String, StatusBarNotification>()
 
     var activeMediaPackageProvider: (() -> String?)? = null
 
@@ -138,6 +125,7 @@ constructor(
     var onTimerEvent: ((IslandEvent.Timer) -> Unit)? = null
     var onAlarmEvent: ((IslandEvent.Alarm) -> Unit)? = null
     var onNotificationPosted: ((IslandEvent.Notification) -> Unit)? = null
+    var onNotificationRemoved: ((String) -> Unit)? = null
 
     @Volatile private var listening = false
     @Volatile private var timerJob: Job? = null
@@ -149,7 +137,8 @@ constructor(
     private val scrimListener =
         object : ScrimUtils.ScrimEventListener {
             override fun onNotificationRemoved(sbn: StatusBarNotification) {
-                val pkg = sbn.packageName ?: return
+                if (!listening) return
+                activeNotifications.remove(sbn.key)
                 seenNotificationKeys.remove(sbn.key)
                 seenMessagingTimestamps.remove(sbn.key)
 
@@ -189,13 +178,23 @@ constructor(
                 _notificationEvents.value =
                     _notificationEvents.value.filter { it.sbn.key != sbn.key }
 
-                notificationRemovedFlow.tryEmit(sbn.key)
+                onNotificationRemoved?.invoke(sbn.key)
             }
 
             override fun onNotificationPosted(sbn: StatusBarNotification) {
+                if (!listening) return
                 if (!acceptNotification(sbn)) return
                 val pkg = sbn.packageName ?: return
                 val extras = sbn.notification?.extras ?: return
+
+                if (sbn.isOngoing) {
+                    activeNotifications.remove(sbn.key)
+                    seenNotificationKeys.remove(sbn.key)
+                    seenMessagingTimestamps.remove(sbn.key)
+                    _notificationEvents.value = _notificationEvents.value.filter {
+                        it.sbn.key != sbn.key
+                    }
+                }
 
                 if (pkg in CLOCK_PACKAGES) {
                     val channelId = sbn.notification?.channelId?.lowercase() ?: ""
@@ -248,15 +247,12 @@ constructor(
                     return
                 }
 
-                if (sbn.notification?.category == Notification.CATEGORY_CALL) {
-                    val isCallStyle = extras.containsKey(Notification.EXTRA_ANSWER_INTENT) ||
-                        extras.containsKey(Notification.EXTRA_DECLINE_INTENT) ||
-                        extras.containsKey(Notification.EXTRA_HANG_UP_INTENT)
-                    if (isCallStyle && "call" !in disabledTypes) {
-                        handleCallNotification(sbn, extras)
-                        return
-                    }
+                val callInfo = CallNotificationInfo.from(sbn)
+                if (callInfo != null && "call" !in disabledTypes) {
+                    handleCallNotification(sbn, extras, callInfo)
+                    return
                 }
+                clearCall(sbn.key)
 
                 val allActions = sbn.notification?.actions ?: emptyArray()
                 val isMedia = sbn.notification?.category == Notification.CATEGORY_TRANSPORT ||
@@ -323,6 +319,7 @@ constructor(
                         recorderNotifKey = sbn.key
                         _audioRecordingEvent.value =
                             IslandEvent.AudioRecording(
+                                owner = IslandEventOwner(sbn),
                                 appName = appName,
                                 state =
                                     if (isPaused) RecordingState.PAUSED
@@ -364,16 +361,22 @@ constructor(
 
                 if (pkg in SUPPRESSED_PACKAGES) return
 
-                if ("sports" !in disabledTypes) {
-                    if (pkg == GOOGLE_PACKAGE) {
-                        val groupKey = sbn.groupKey ?: ""
-                        val isSportsGroup = groupKey.contains("::sports", ignoreCase = true)
-                        if (isSportsGroup && handleSportsScore(sbn, extras, forceCapture = true)) return
-                    }
-                    if (pkg in SPORTS_PACKAGES && handleSportsScore(sbn, extras, forceCapture = true)) return
+                if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+
+                if (
+                    "sports" !in disabledTypes &&
+                        isSportsNotification(pkg, sbn.groupKey) &&
+                        handleSportsScore(sbn, extras, forceCapture = true)
+                ) {
+                    clearPromotedOngoing(sbn.key)
+                    return
                 }
 
-                if (sbn.isOngoing && isPromotable(sbn, extras)) {
+                if (
+                    sbn.isOngoing &&
+                        (sbn.notification.category == Notification.CATEGORY_NAVIGATION ||
+                            isPromotable(sbn, extras))
+                ) {
                     if ("promoted_ongoing" !in disabledTypes) handlePromotedOngoing(sbn, extras, pkg)
                     return
                 }
@@ -402,8 +405,6 @@ constructor(
                 if (category == Notification.CATEGORY_SERVICE && !hasProgress) return
                 if (sbn.packageName == activeMediaPackageProvider?.invoke()) return
 
-                val notifFlags = sbn.notification?.flags ?: 0
-                if (notifFlags and Notification.FLAG_GROUP_SUMMARY != 0) return
                 val groupKey = if (sbn.isGroup) sbn.groupKey else null
 
                 val title = extras.getString("android.title")
@@ -415,7 +416,7 @@ constructor(
                 val notif = sbn.notification
                 val isMessagingStyle =
                     notif != null && notif.isStyle(Notification.MessagingStyle::class.java)
-                val latestMessageTime: Long =
+                val lastMessage =
                     if (isMessagingStyle) {
                         val msgs =
                             notif?.extras?.getParcelableArray(
@@ -425,9 +426,10 @@ constructor(
                         if (msgs != null && msgs.isNotEmpty()) {
                             Notification.MessagingStyle.Message
                                 .getMessagesFromBundleArray(msgs)
-                                .maxOfOrNull { it.timestamp } ?: 0L
-                        } else 0L
-                    } else 0L
+                                .maxByOrNull { it.timestamp }
+                        } else null
+                    } else null
+                val latestMessageTime = lastMessage?.timestamp ?: 0L
 
                 val refreshVisible = updateVisibleNotifications &&
                     _notificationEvents.value.any { it.sbn.key == sbn.key }
@@ -495,20 +497,10 @@ constructor(
                     conversationTitle = notif.extras.getCharSequence(
                         Notification.EXTRA_CONVERSATION_TITLE
                     )?.toString()?.takeIf { it.isNotEmpty() }
-                    val messagesArray =
-                        notif.extras.getParcelableArray(
-                            Notification.EXTRA_MESSAGES,
-                            Parcelable::class.java,
-                        )
-                    if (messagesArray != null && messagesArray.isNotEmpty()) {
-                        val messages =
-                            Notification.MessagingStyle.Message.getMessagesFromBundleArray(
-                                messagesArray
-                            )
-                        val lastMessage = messages.maxByOrNull { it.timestamp }
-                        val sender = lastMessage?.senderPerson
+                    if (lastMessage != null) {
+                        val sender = lastMessage.senderPerson
                         senderName = sender?.name?.toString()
-                        latestMessageText = lastMessage?.text?.toString()
+                        latestMessageText = lastMessage.text?.toString()
                         senderIcon =
                             try {
                                 sender?.icon?.loadDrawable(context)
@@ -563,8 +555,9 @@ constructor(
                         groupKey = groupKey,
                         notificationImage = notificationImage,
                     )
-                applicationScope.launch { notificationFlow.emit(event) }
+                activeNotifications[sbn.key] = sbn
                 onNotificationPosted?.invoke(event)
+                notificationFlow.tryEmit(event)
             }
         }
 
@@ -578,6 +571,7 @@ constructor(
         if (!listening) return
         listening = false
         ScrimUtils.get().removeListener(scrimListener)
+        activeNotifications.clear()
         seenNotificationKeys.clear()
         seenMessagingTimestamps.clear()
         timerJob?.cancel()
@@ -614,11 +608,15 @@ constructor(
     }
 
     fun coalesceNotification(event: IslandEvent.Notification) {
+        if (!isActiveNotification(event)) return
         val current = _notificationEvents.value.toMutableList()
         current.removeAll { it.id == event.id }
         current.add(0, event)
         _notificationEvents.value = current
     }
+
+    fun isActiveNotification(event: IslandEvent.Notification): Boolean =
+        listening && activeNotifications[event.sbn.key] === event.sbn
 
     fun clearTimer() {
         _timerEvent.value = null
@@ -680,6 +678,7 @@ constructor(
         }
         val event =
             IslandEvent.Timer(
+                owner = IslandEventOwner(sbn),
                 label = label,
                 endTimeMs = endTimeMs,
                 endElapsedRealtimeMs = endElapsed,
@@ -737,6 +736,7 @@ constructor(
         val actions = extractNotificationActions(sbn)
         val event =
             IslandEvent.Stopwatch(
+                owner = IslandEventOwner(sbn),
                 label = label,
                 startTimeMs = startTimeMs,
                 isRunning = isRunning,
@@ -800,6 +800,7 @@ constructor(
             }
         val event =
             IslandEvent.Alarm(
+                owner = IslandEventOwner(sbn),
                 label = label,
                 triggerTimeMs = sbn.notification.`when`,
                 isRinging = isRinging,
@@ -817,38 +818,71 @@ constructor(
             ""
         }
 
-    private fun handleCallNotification(sbn: StatusBarNotification, extras: Bundle) {
+    private fun handleCallNotification(
+        sbn: StatusBarNotification,
+        extras: Bundle,
+        callInfo: CallNotificationInfo,
+    ) {
+        val person = extras.getParcelable(Notification.EXTRA_CALL_PERSON, Person::class.java)
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val callerName =
+            if (callInfo.isLegacyTelegram) text?.takeIf { it.isNotBlank() } ?: title
+            else title ?: person?.name?.toString()
+        val number = if (callInfo.isLegacyTelegram) null else text
+        val callerPhoto =
+            try {
+                sbn.notification?.getLargeIcon()?.loadDrawable(context)
+                    ?: person?.icon?.loadDrawable(context)
+            } catch (_: Exception) {
+                null
+            }
+
         val allActions = sbn.notification?.actions ?: emptyArray()
-        val actions = allActions
-            .filter { it.remoteInputs.isNullOrEmpty() && it.actionIntent != null }
-            .take(3)
-            .mapNotNull { action -> action.title?.let {
-                IslandEvent.NotificationAction(label = it, action = action)
-            } }
-        val callType = if (extras.getInt(
-                Notification.EXTRA_CALL_TYPE,
-                Notification.CallStyle.CALL_TYPE_UNKNOWN,
-            ) == Notification.CallStyle.CALL_TYPE_INCOMING) "Phone:incoming" else "Phone:active"
-        val callerPhoto = try { sbn.notification?.getLargeIcon()?.loadDrawable(context) } catch (_: Exception) { null }
-        val appIcon = try { context.packageManager.getApplicationIcon(sbn.packageName) } catch (_: Exception) { null }
-        val previous = _callEvents.value.firstOrNull { it.sbn.key == sbn.key }
+        val actions =
+            allActions
+                .filter { a -> a.remoteInputs.isNullOrEmpty() && a.actionIntent != null }
+                .take(3)
+                .mapNotNull { a ->
+                    a.title?.let { IslandEvent.NotificationAction(label = it, action = a) }
+                }
+
+        val callType = if (callInfo.isIncoming) "Phone:incoming" else "Phone:active"
+
+        val icon =
+            try {
+                context.packageManager.getApplicationIcon(sbn.packageName)
+            } catch (_: Exception) {
+                null
+            }
+
         val callWhen = sbn.notification?.`when` ?: 0L
-        val started = when {
-            previous?.callType == callType -> previous.callStartTimeMs
+        val previousCall = _callEvents.value.firstOrNull { it.sbn.key == sbn.key }
+        val callStart = when {
+            callType == "Phone:incoming" -> 0L
             callWhen > 0L && extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) -> callWhen
-            else -> System.currentTimeMillis()
+            previousCall?.callType == callType -> previousCall.callStartTimeMs
+            else -> 0L
         }
-        val event = IslandEvent.Call(
-            sbn = sbn,
-            callerName = extras.getString("android.title"),
-            number = extras.getString("android.text"),
-            appIcon = appIcon,
-            callerPhoto = callerPhoto,
-            callType = callType,
-            callStartTimeMs = started,
-            actions = actions,
-        )
-        _callEvents.value = listOf(event) + _callEvents.value.filterNot { it.sbn.key == sbn.key }
+
+        val event =
+            IslandEvent.Call(
+                sbn = sbn,
+                callerName = callerName,
+                number = number,
+                appIcon = icon,
+                callerPhoto = callerPhoto,
+                callType = callType,
+                callStartTimeMs = callStart,
+                actions = actions,
+                createdAt = previousCall?.takeIf { it.callType == callType }?.createdAt
+                    ?: System.currentTimeMillis(),
+            )
+
+        val current = _callEvents.value.toMutableList()
+        current.removeAll { it.sbn.key == sbn.key }
+        current.add(0, event)
+        _callEvents.value = current
     }
 
     private fun actionIconResName(action: Notification.Action, pkg: String): String? {
@@ -917,12 +951,13 @@ constructor(
     private fun handlePromotedOngoing(sbn: StatusBarNotification, extras: Bundle, pkg: String) {
         val shortCritical =
             try {
-                sbn.notification?.shortCriticalText?.toString() ?: ""
+                sbn.notification?.shortCriticalText?.toString()
+                    ?: extras.getCharSequence("android.shortCriticalText")?.toString().orEmpty()
             } catch (_: Exception) {
-                extras.getString("android.shortCriticalText") ?: ""
+                extras.getCharSequence("android.shortCriticalText")?.toString().orEmpty()
             }
-        val title = extras.getString("android.title") ?: ""
-        val text = extras.getString("android.text") ?: ""
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         val appName = resolveAppName(pkg)
         val icon = loadNotificationIcon(sbn, pkg)
 
@@ -1060,9 +1095,10 @@ constructor(
         var statusDetail = ""
         if (score1.isNotEmpty()) {
             val shortCritical = try {
-                sbn.notification?.shortCriticalText?.toString() ?: ""
+                sbn.notification?.shortCriticalText?.toString()
+                    ?: extras.getCharSequence("android.shortCriticalText")?.toString().orEmpty()
             } catch (_: Exception) {
-                extras.getString("android.shortCriticalText") ?: ""
+                extras.getCharSequence("android.shortCriticalText")?.toString().orEmpty()
             }
             statusDetail = shortCritical
                 .replace(score1, "").replace(score2, "")
@@ -1115,12 +1151,6 @@ constructor(
             extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap::class.java)
                 ?.let { return BitmapDrawable(context.resources, it) }
         } catch (_: Exception) {}
-
-        if (!sbn.notification.isStyle(Notification.MessagingStyle::class.java)) {
-            try {
-                sbn.notification?.getLargeIcon()?.loadDrawable(context)?.let { return it }
-            } catch (_: Exception) {}
-        }
 
         return null
     }

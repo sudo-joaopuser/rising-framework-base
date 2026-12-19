@@ -31,6 +31,7 @@ import com.android.systemui.common.shared.model.ContentDescription
 import com.android.systemui.common.shared.model.Icon as IconModel
 import com.android.systemui.compose.modifiers.sysuiResTag
 import com.android.systemui.lifecycle.rememberViewModel
+import com.android.systemui.statusbar.quickactions.ui.compose.dynamicIslandIconFade
 import com.android.systemui.statusbar.icons.ui.compose.EllipsizingRow
 import com.android.systemui.statusbar.systemstatusicons.domain.interactor.SystemStatusIconBlocklistInteractor
 import com.android.systemui.statusbar.pipeline.mobile.ui.compose.MobileIcons
@@ -64,7 +65,9 @@ fun SystemStatusIcons(
                     when (iconViewModel) {
                         is SystemStatusIconViewModel.Default ->
                             item(key = iconViewModel.slotName) {
-                                iconViewModel.icon?.let { StatusBarIcon(icon = it) }
+                                iconViewModel.icon?.let {
+                                    StatusBarIcon(icon = it, modifier = Modifier.dynamicIslandIconFade())
+                                }
                             }
                         is SystemStatusIconViewModel.External -> {
                             item(key = iconViewModel.slotName) {

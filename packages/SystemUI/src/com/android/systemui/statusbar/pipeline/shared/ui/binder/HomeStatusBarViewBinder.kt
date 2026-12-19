@@ -52,6 +52,8 @@ import com.android.systemui.statusbar.events.shared.model.SystemEventAnimationSt
 import com.android.systemui.statusbar.events.shared.model.SystemEventAnimationState.AnimatingOut
 import com.android.systemui.statusbar.events.shared.model.SystemEventAnimationState.RunningChipAnim
 import com.android.systemui.statusbar.phone.LyricViewController
+import com.android.systemui.statusbar.quickactions.popups.shared.DynamicIslandFeatureSettings.observeDynamicIslandEnabled
+import com.android.systemui.statusbar.quickactions.popups.shared.DynamicIslandFeatureSettings.readDynamicIslandEnabled
 import com.android.systemui.statusbar.pipeline.shared.ui.model.VisibilityModel
 import com.android.systemui.statusbar.pipeline.shared.ui.viewmodel.HomeStatusBarViewModel
 import com.android.systemui.statusbar.phone.ui.StatusBarIconController
@@ -93,6 +95,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
         val denyListed: Boolean,
         val hideForHun: Boolean,
         val chipStyle: Int,
+        val dynamicIslandEnabled: Boolean,
         val position: Int,
         val visibilityModel: VisibilityModel,
         val gradientStartColor: Int = DEFAULT_GRADIENT_START_COLOR,
@@ -190,6 +193,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                             denyListed = false,
                             hideForHun = false,
                             chipStyle = 0,
+                            dynamicIslandEnabled = readDynamicIslandEnabled(context),
                             position = context.contentResolver.readClockPosition(),
                             visibilityModel = VisibilityModel(View.GONE, true),
                             gradientStartColor = context.contentResolver.readGradientStartColor(),
@@ -341,6 +345,12 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                     contentObserver.onChange(false, uri)
                 }
 
+                launch {
+                    observeDynamicIslandEnabled(context).collect { enabled ->
+                        clockState.update { it.copy(dynamicIslandEnabled = enabled) }
+                    }
+                }
+
                 // Auto mode follows the accent palette, which changes with wallpaper/theme.
                 val accentCallbacks =
                     object : ComponentCallbacks {
@@ -467,7 +477,9 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
                                     state.visibilityModel.visibility == View.VISIBLE &&
                                         !hunBlocksClock &&
                                         !state.autoHide &&
-                                        !state.denyListed
+                                        !state.denyListed &&
+                                        !(state.position == CLOCK_POSITION_CENTER &&
+                                            state.dynamicIslandEnabled)
                                 ) {
                                     state.visibilityModel
                                 } else {
@@ -682,7 +694,7 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
             0,
             UserHandle.USER_CURRENT,
         ) == GRADIENT_TEXT_STYLE_MASK
-
+    
     private fun ContentResolver.readGradientColorMode(): Int =
         Settings.System.getIntForUser(
             this,
@@ -690,7 +702,6 @@ class HomeStatusBarViewBinderImpl @Inject constructor() : HomeStatusBarViewBinde
             ClockChipGradientDrawable.COLOR_MODE_AUTO,
             UserHandle.USER_CURRENT,
         )
-
     private fun shouldClockAutoHideForCurrentTask(): Boolean {
         return ActivityManagerWrapper.getInstance()
             .runningTask

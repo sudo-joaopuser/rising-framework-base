@@ -4,6 +4,7 @@ import android.app.Notification as FrameworkNotification
 import android.app.RemoteInput
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.UserHandle
 import android.service.notification.StatusBarNotification
 import com.android.systemui.statusbar.chips.ui.model.OngoingActivityChipModel
 
@@ -25,16 +26,26 @@ data class EventBehavior(
     val autoShowsIsland: Boolean = true,
 )
 
+data class IslandEventOwner(val packageName: String, val userId: Int) {
+    constructor(sbn: StatusBarNotification) : this(sbn.packageName, sbn.userId)
+
+    fun matches(packageName: String, userId: Int): Boolean =
+        this.packageName == packageName &&
+            (this.userId == userId || this.userId == UserHandle.USER_ALL)
+}
+
 sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<IslandEvent> {
+    open val owner: IslandEventOwner?
+        get() = null
+
 
     open val behavior: EventBehavior
         get() = DEFAULT_BEHAVIOR
 
     open fun withoutDrawables(): IslandEvent = this
 
-    data class AospChip(
-        val active: OngoingActivityChipModel.Active,
-    ) : IslandEvent(priority = priorityForAospChipKey(active.key), id = "aosp_${active.key}")
+    data class AospChip(val active: OngoingActivityChipModel.Active) :
+        IslandEvent(priority = priorityForAospChipKey(active.key), id = "aosp_${active.key}")
 
     data class AudioRecording(
         val appName: String = "",
@@ -43,6 +54,7 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val actions: List<NotificationAction> = emptyList(),
         val appIcon: Drawable? = null,
         val pausedDurationMs: Long = 0L,
+        override val owner: IslandEventOwner? = null,
     ) : IslandEvent(priority = 84, id = "audio_recording") {
         override fun withoutDrawables() = copy(appIcon = null)
     }
@@ -62,9 +74,11 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val appIcon: Drawable? = null,
         val packageName: String = "",
         val mediaColor: Int = 0,
+        override val owner: IslandEventOwner? = null,
     ) : IslandEvent(priority = MEDIA_PLAYING_PRIORITY, id = "media") {
         override val priority: Int
             get() = if (isPlaying) MEDIA_PLAYING_PRIORITY else MEDIA_PAUSED_PRIORITY
+
         override fun withoutDrawables() = copy(albumArt = null, appIcon = null)
     }
 
@@ -79,6 +93,9 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val leftBatteryLevel: Int? = null,
         val rightBatteryLevel: Int? = null,
         val caseBatteryLevel: Int? = null,
+        val leftCharging: Boolean = false,
+        val rightCharging: Boolean = false,
+        val caseCharging: Boolean = false,
     ) : IslandEvent(priority = 60, id = "bluetooth") {
         fun batterySummary(): String? = when {
             leftBatteryLevel != null && rightBatteryLevel != null -> "$leftBatteryLevel% · $rightBatteryLevel%"
@@ -89,20 +106,6 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         }
         // Keep deviceImage in comparisons: Fast Pair metadata can arrive after connection.
         override fun withoutDrawables() = copy(deviceIcon = null)
-    }
-
-    data class Call(
-        val sbn: StatusBarNotification,
-        val callerName: String? = null,
-        val number: String? = null,
-        val appIcon: Drawable? = null,
-        val callerPhoto: Drawable? = null,
-        val callType: String = "Phone:incoming",
-        val callStartTimeMs: Long = System.currentTimeMillis(),
-        val actions: List<NotificationAction> = emptyList(),
-    ) : IslandEvent(priority = 100, id = "call_${sbn.key}") {
-        override val behavior = EventBehavior(autoDismissMs = null, suppressOnDismiss = false)
-        override fun withoutDrawables() = copy(appIcon = null, callerPhoto = null)
     }
 
     data class Hotspot(val numDevices: Int) : IslandEvent(priority = 55, id = "hotspot")
@@ -126,8 +129,7 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val sourceType: Int = 0,
         val sourceName: String = "Fingerprint",
         val createdAt: Long = System.currentTimeMillis(),
-    ) :
-        IslandEvent(priority = 80, id = "biometric_unlock") {
+    ) : IslandEvent(priority = 80, id = "biometric_unlock") {
         override val behavior = EventBehavior(autoDismissMs = 2000L, suppressOnDismiss = false)
     }
 
@@ -171,6 +173,9 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val progress: Float = -1f,
         val isIndeterminate: Boolean = false,
     ) : IslandEvent(priority = 72, id = "promoted_${sbn.key}") {
+        override val owner: IslandEventOwner
+            get() = IslandEventOwner(sbn)
+
         override fun withoutDrawables() = copy(appIcon = null)
     }
 
@@ -189,10 +194,18 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val sbn: StatusBarNotification? = null,
         val appIcon: Drawable? = null,
     ) : IslandEvent(priority = 73, id = "sports_$key") {
+        override val owner: IslandEventOwner?
+            get() = sbn?.let(::IslandEventOwner)
+
         override fun withoutDrawables() = copy(team1Icon = null, team2Icon = null, appIcon = null)
     }
 
-    enum class GameStatus { PRE_GAME, LIVE, HALFTIME, FINAL }
+    enum class GameStatus {
+        PRE_GAME,
+        LIVE,
+        HALFTIME,
+        FINAL,
+    }
 
     data class NowPlaying(
         val songTitle: String,
@@ -203,6 +216,9 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val albumArt: Drawable? = null,
         val actions: List<NotificationAction> = emptyList(),
     ) : IslandEvent(priority = 42, id = "now_playing") {
+        override val owner: IslandEventOwner?
+            get() = sbn?.let(::IslandEventOwner)
+
         override val behavior = EventBehavior(autoDismissMs = null)
         override fun withoutDrawables() = copy(appIcon = null, albumArt = null)
     }
@@ -216,6 +232,7 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val appIcon: Drawable? = null,
         val isPaused: Boolean = false,
         val actions: List<NotificationAction> = emptyList(),
+        override val owner: IslandEventOwner? = null,
     ) : IslandEvent(priority = 45, id = "timer") {
         override fun withoutDrawables() = copy(appIcon = null)
     }
@@ -226,6 +243,7 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val isRunning: Boolean = true,
         val appIcon: Drawable? = null,
         val actions: List<NotificationAction> = emptyList(),
+        override val owner: IslandEventOwner? = null,
     ) : IslandEvent(priority = 44, id = "stopwatch") {
         override fun withoutDrawables() = copy(appIcon = null)
     }
@@ -235,8 +253,10 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val triggerTimeMs: Long = 0L,
         val isRinging: Boolean = false,
         val appIcon: Drawable? = null,
+        override val owner: IslandEventOwner? = null,
     ) : IslandEvent(priority = 48, id = "alarm") {
         override val behavior = EventBehavior(autoDismissMs = 5000L)
+
         override fun withoutDrawables() = copy(appIcon = null)
     }
 
@@ -245,26 +265,30 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val previousApp: RecentApp? = null,
     ) : IslandEvent(priority = 10, id = "app_switch") {
         override val behavior = EventBehavior(suppressOnDismiss = false, autoShowsIsland = false)
-        override fun withoutDrawables() = copy(
-            recentApps = recentApps.map { it.copy(appIcon = null) },
-            previousApp = previousApp?.copy(appIcon = null),
-        )
+
+        override fun withoutDrawables() =
+            copy(
+                recentApps = recentApps.map { it.copy(appIcon = null) },
+                previousApp = previousApp?.copy(appIcon = null),
+            )
     }
 
-    data class KeyguardIndication(
-        val text: String,
-        val indicationType: IndicationType,
-    ) : IslandEvent(priority = 5, id = "kg_indication_${indicationType.name}") {
+    data class KeyguardIndication(val text: String, val indicationType: IndicationType) :
+        IslandEvent(priority = 5, id = "kg_indication_${indicationType.name}") {
         override val behavior: EventBehavior
-            get() = when (indicationType) {
-                IndicationType.BIOMETRIC -> EventBehavior(autoDismissMs = 3500L, suppressOnDismiss = false)
-                IndicationType.TRANSIENT -> EventBehavior(autoDismissMs = 3500L, suppressOnDismiss = false)
-                IndicationType.TRUST -> EventBehavior(suppressOnDismiss = false)
-                IndicationType.DISCLOSURE -> EventBehavior(suppressOnDismiss = false)
-                IndicationType.OWNER_INFO -> EventBehavior(suppressOnDismiss = false)
-                IndicationType.ALIGNMENT -> EventBehavior(autoDismissMs = 5000L, suppressOnDismiss = false)
-                IndicationType.PERSISTENT_UNLOCK -> EventBehavior(suppressOnDismiss = false)
-            }
+            get() =
+                when (indicationType) {
+                    IndicationType.BIOMETRIC ->
+                        EventBehavior(autoDismissMs = 3500L, suppressOnDismiss = false)
+                    IndicationType.TRANSIENT ->
+                        EventBehavior(autoDismissMs = 3500L, suppressOnDismiss = false)
+                    IndicationType.TRUST -> EventBehavior(suppressOnDismiss = false)
+                    IndicationType.DISCLOSURE -> EventBehavior(suppressOnDismiss = false)
+                    IndicationType.OWNER_INFO -> EventBehavior(suppressOnDismiss = false)
+                    IndicationType.ALIGNMENT ->
+                        EventBehavior(autoDismissMs = 5000L, suppressOnDismiss = false)
+                    IndicationType.PERSISTENT_UNLOCK -> EventBehavior(suppressOnDismiss = false)
+                }
 
         enum class IndicationType {
             BIOMETRIC,
@@ -285,7 +309,10 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val lastActiveTime: Long = System.currentTimeMillis(),
     )
 
-    data class NotificationAction(val label: CharSequence, val action: FrameworkNotification.Action)
+    data class NotificationAction(
+        val label: CharSequence,
+        val action: FrameworkNotification.Action,
+    )
 
     data class ReplyAction(
         val label: CharSequence,
@@ -293,11 +320,26 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val remoteInput: RemoteInput,
     )
 
-    data class MediaCustomAction(
-        val label: String,
-        val action: String,
-        val icon: Drawable? = null,
-    )
+    data class MediaCustomAction(val label: String, val action: String, val icon: Drawable? = null)
+
+    data class Call(
+        val sbn: StatusBarNotification,
+        val callerName: String? = null,
+        val number: String? = null,
+        val appIcon: Drawable? = null,
+        val callerPhoto: Drawable? = null,
+        val callType: String = "Phone:incoming",
+        val callStartTimeMs: Long = 0L,
+        val actions: List<NotificationAction> = emptyList(),
+        val createdAt: Long = System.currentTimeMillis(),
+    ) : IslandEvent(priority = 100, id = "call_${sbn.key}") {
+        override val owner: IslandEventOwner
+            get() = IslandEventOwner(sbn)
+
+        override val behavior = EventBehavior(autoDismissMs = null, suppressOnDismiss = false)
+
+        override fun withoutDrawables() = copy(appIcon = null, callerPhoto = null)
+    }
 
     data class Notification(
         val sbn: StatusBarNotification,
@@ -319,13 +361,23 @@ sealed class IslandEvent(open val priority: Int, val id: String) : Comparable<Is
         val isGroupSummary: Boolean = false,
         val notificationImage: Drawable? = null,
         val createdAt: Long = System.currentTimeMillis(),
+        val isRedacted: Boolean = false,
     ) : IslandEvent(priority = NOTIFICATION_STALE_PRIORITY, id = "notification_${sbn.key}") {
+        override val owner: IslandEventOwner
+            get() = IslandEventOwner(sbn)
+
         override val behavior = EventBehavior(autoDismissMs = null)
         override val priority: Int
             get() =
                 if (System.currentTimeMillis() - createdAt < NOTIFICATION_DECAY_MS)
                     NOTIFICATION_FRESH_PRIORITY
                 else NOTIFICATION_STALE_PRIORITY
+
+        override fun withoutDrawables() = copy(
+            appIcon = null,
+            senderIcon = null,
+            notificationImage = null,
+        )
     }
 
     companion object {
