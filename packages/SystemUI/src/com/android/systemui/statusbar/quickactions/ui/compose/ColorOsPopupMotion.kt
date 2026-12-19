@@ -269,7 +269,7 @@ internal fun ColorOsPopupMotion(
             ) {
                 LunarisBarSurface(
                     shape = popupShape,
-                    blurAlpha = if (swipe != null) surfaceAlpha else 1f,
+                    blurAlpha = surfaceAlpha,
                     background =
                         if (useRedesignedMediaBackground) {
                             {
