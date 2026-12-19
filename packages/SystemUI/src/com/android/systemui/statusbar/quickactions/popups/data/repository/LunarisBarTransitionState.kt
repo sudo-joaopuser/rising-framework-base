@@ -41,6 +41,31 @@ object LunarisBarTransitionState {
     private val _targetRequestVersion = MutableStateFlow(0L)
     val targetRequestVersion = _targetRequestVersion.asStateFlow()
 
+    /** Whether the connected launcher closes apps into the island. Off until it asks. */
+    private val _launcherCloseEnabled = MutableStateFlow(false)
+    val launcherCloseEnabled = _launcherCloseEnabled.asStateFlow()
+    private var lastHandOffUptime: Long? = null
+
+    @JvmStatic
+    @Synchronized
+    fun setLauncherCloseEnabled(enabled: Boolean) {
+        if (_launcherCloseEnabled.value == enabled) return
+        if (!enabled) {
+            targets.clear()
+            lastHandOffUptime = null
+        }
+        _launcherCloseEnabled.value = enabled
+    }
+
+    /** Whether the launcher just closed an app into the island. */
+    @Synchronized
+    fun consumeRecentHandOff(): Boolean {
+        val handedOffAt = lastHandOffUptime ?: return false
+        lastHandOffUptime = null
+        val timeout = (1500L * ValueAnimator.getDurationScale().coerceAtLeast(1f)).toLong()
+        return SystemClock.uptimeMillis() - handedOffAt in 0L until timeout
+    }
+
     @Synchronized
     fun update(
         owner: Any,
@@ -78,7 +103,7 @@ object LunarisBarTransitionState {
     @JvmStatic
     @Synchronized
     fun getTarget(packageName: String?, userId: Int, displayId: Int, rotation: Int): Rect? {
-        if (packageName.isNullOrEmpty() || userId < 0) return null
+        if (!_launcherCloseEnabled.value || packageName.isNullOrEmpty() || userId < 0) return null
         var entry: Map.Entry<Any, Target>? = null
         for (candidate in targets.entries) {
             if (!candidate.value.matches(packageName, userId, displayId, rotation)) continue
@@ -87,6 +112,7 @@ object LunarisBarTransitionState {
         }
         val match = entry ?: return null
         val current = match.value
+        lastHandOffUptime = SystemClock.uptimeMillis()
         if (current.requestMediaArrival) {
             targets[match.key] = current.copy(lastRequestUptime = SystemClock.uptimeMillis())
             _targetRequestVersion.value += 1L

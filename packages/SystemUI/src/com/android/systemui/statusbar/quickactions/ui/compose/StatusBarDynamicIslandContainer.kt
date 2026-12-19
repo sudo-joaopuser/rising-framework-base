@@ -678,10 +678,13 @@ private fun LunarisBarContainer(
 
         if (selectedChip == null) return@Box
         // Recreated each time the island comes back, e.g. when the app of its only chip is closed.
-        // Grow it out of the camera cutout to both sides, as when the shade closes.
+        // Grow it out of the camera cutout to both sides, as when the shade closes. Skip it when
+        // the launcher just closed the app into the island, which already shows it in place.
         val entrance = remember {
             Animatable(
-                if (settings.isReducedMotion || !ValueAnimator.areAnimatorsEnabled()) 1f else 0f
+                if (settings.isReducedMotion || !ValueAnimator.areAnimatorsEnabled() ||
+                    LunarisBarTransitionState.consumeRecentHandOff()
+                ) 1f else 0f
             )
         }
         LaunchedEffect(Unit) {
