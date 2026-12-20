@@ -330,6 +330,9 @@ internal fun LunarisBarStackedPopupMotion(
                                 LunarisBarSurface(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = compactShape,
+                                    // The card fades in a layer, which the blur behind it ignores.
+                                    blurAlpha =
+                                        (itemProgress.value * alpha.value).coerceIn(0f, 1f),
                                 ) {
                                     CompositionLocalProvider(
                                         LocalIslandPopupContentOnly provides true,

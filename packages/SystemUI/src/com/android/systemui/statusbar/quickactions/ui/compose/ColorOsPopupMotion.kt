@@ -274,7 +274,10 @@ internal fun ColorOsPopupMotion(
                         if (useRedesignedMediaBackground) {
                             {
                                 Box(Modifier.matchParentSize()) {
-                                    RedesignedMediaPopupBackground(popupShape)
+                                    RedesignedMediaPopupBackground(
+                                        popupShape,
+                                        blurAlpha = surfaceAlpha,
+                                    )
                                 }
                             }
                         } else null,

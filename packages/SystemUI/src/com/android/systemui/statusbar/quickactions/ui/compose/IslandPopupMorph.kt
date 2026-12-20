@@ -518,7 +518,12 @@ internal fun IslandPopupMorph(
                             blurAlpha = surfaceFade.value,
                             background =
                                 if (useRedesignedMediaBackground) {
-                                    { RedesignedMediaPopupBackground(popupShape) }
+                                    {
+                                        RedesignedMediaPopupBackground(
+                                            popupShape,
+                                            blurAlpha = surfaceFade.value,
+                                        )
+                                    }
                                 } else null,
                         ) {}
                     }

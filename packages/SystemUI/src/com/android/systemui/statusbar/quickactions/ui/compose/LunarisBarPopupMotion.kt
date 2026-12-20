@@ -547,10 +547,10 @@ internal fun LunarisBarPopupMotion(
         content = {
             LunarisBarSurface(
                 shape = shape,
-                blurAlpha = if (notification) surfaceAlpha else 1f,
+                blurAlpha = surfaceAlpha,
                 background =
                     if (useRedesignedMediaBackground) {
-                        { RedesignedMediaPopupBackground(shape) }
+                        { RedesignedMediaPopupBackground(shape, blurAlpha = surfaceAlpha) }
                     } else null,
             ) {}
             Box(if (contentAlpha < 0.5f) Modifier.clearAndSetSemantics {} else Modifier) {

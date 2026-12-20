@@ -189,12 +189,13 @@ internal fun PopupBlurBackground(
 }
 
 @Composable
-internal fun RedesignedMediaPopupBackground(shape: Shape) {
+internal fun RedesignedMediaPopupBackground(shape: Shape, blurAlpha: Float = 1f) {
     PopupBlurBackground(
         shape = shape,
         overlayColor = 0x750E0E10,
         fallbackColor = 0xE6141416.toInt(),
         modifier = Modifier.fillMaxSize(),
+        blurAlpha = blurAlpha,
     )
 }
 
