@@ -353,6 +353,8 @@ fun StatusBarRoot(
                             StatusBarDynamicIslandContainer(
                                 chips = statusBarViewModel.dynamicIslandChips,
                                 collapseForShade = statusBarViewModel.collapsePopupChips,
+                                hiddenByForegroundApp =
+                                    statusBarViewModel.dynamicIslandHiddenByForegroundApp,
                                 mediaTransitionChip =
                                     statusBarViewModel.mediaTransitionChip.takeIf {
                                         closeIntoIsland

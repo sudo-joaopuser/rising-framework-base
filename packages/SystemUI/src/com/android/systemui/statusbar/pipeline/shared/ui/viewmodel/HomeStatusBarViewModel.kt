@@ -203,6 +203,10 @@ interface HomeStatusBarViewModel : Activatable {
     val collapsePopupChips: Boolean
         get() = false
 
+    /** True when the island is empty only because the app in front owns its chips. */
+    val dynamicIslandHiddenByForegroundApp: Boolean
+        get() = false
+
     val mediaTransitionChip: QuickActionChipModel.PopupChip?
         get() = null
 
@@ -375,6 +379,9 @@ constructor(
 
     override val collapsePopupChips
         get() = statusBarPopupChips.isShadeVisible
+
+    override val dynamicIslandHiddenByForegroundApp
+        get() = statusBarPopupChips.isIslandHiddenByForegroundApp
 
     override val mediaTransitionChip
         get() = statusBarPopupChips.mediaTransitionChip

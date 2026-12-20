@@ -118,6 +118,7 @@ fun StatusBarDynamicIslandContainer(
     collapseForShade: Boolean = false,
     onIslandSwipeBoundsChanged: ((Rect?) -> Unit)? = null,
     eventTransitionChip: QuickActionChipModel.PopupChip? = null,
+    hiddenByForegroundApp: Boolean = false,
 ) {
     LunarisBarTheme {
         val originalPopup = remember { LunarisBarOriginalPopupState() }
@@ -133,6 +134,7 @@ fun StatusBarDynamicIslandContainer(
                 collapseForShade,
                 onIslandSwipeBoundsChanged,
                 eventTransitionChip,
+                hiddenByForegroundApp,
             )
         }
     }
@@ -140,7 +142,7 @@ fun StatusBarDynamicIslandContainer(
 
 @Composable
 private fun LunarisBarContainer(
-    chips: List<QuickActionChipModel.PopupChip>,
+    incomingChips: List<QuickActionChipModel.PopupChip>,
     onMediaControlPopupVisibilityChanged: (Boolean) -> Unit,
     onIslandBoundsChanged: (android.graphics.Rect) -> Unit,
     modifier: Modifier,
@@ -150,9 +152,49 @@ private fun LunarisBarContainer(
     collapseForShade: Boolean,
     onIslandSwipeBoundsChanged: ((Rect?) -> Unit)?,
     eventTransitionChip: QuickActionChipModel.PopupChip?,
+    hiddenByForegroundApp: Boolean,
 ) {
     val state = LocalLunarisBarState.current
     val settings = state.settings
+    // When the app that owns the island's chips comes to the front, they all go away at once.
+    // Keep the last ones on screen, inert, while the island shrinks into the camera cutout, as
+    // when the shade opens.
+    val leavingChips = remember { arrayOf<List<QuickActionChipModel.PopupChip>>(emptyList()) }
+    val leaveReveal = remember { Animatable(1f) }
+    // Bumped when the shrink ends; reading it here recomposes the island so that it goes away.
+    var leaveVersion by remember { mutableIntStateOf(0) }
+    val canLeave =
+        leaveVersion >= 0 && hiddenByForegroundApp && incomingChips.isEmpty() &&
+            !collapseForShade && !settings.isReducedMotion && ValueAnimator.areAnimatorsEnabled()
+    if (incomingChips.isNotEmpty()) {
+        leavingChips[0] = incomingChips
+    } else if (!canLeave) {
+        leavingChips[0] = emptyList()
+    }
+    val leaving = canLeave && leavingChips[0].isNotEmpty()
+    val lastChips = leavingChips[0]
+    val inertLeavingChips =
+        remember(lastChips, leaving) {
+            if (!leaving) emptyList()
+            else lastChips.map { it.copy(isPopupShown = false, showPopup = {}, hidePopup = {}) }
+        }
+    val chips = if (leaving) inertLeavingChips else incomingChips
+    LaunchedEffect(leaving) {
+        if (!leaving) {
+            leaveReveal.snapTo(1f)
+            return@LaunchedEffect
+        }
+        leaveReveal.snapTo(1f)
+        leaveReveal.animateTo(
+            0f,
+            tween(
+                durationMillis = (240 / settings.animationSpeed.coerceAtLeast(0.1f)).toInt(),
+                easing = FastOutSlowInEasing,
+            ),
+        )
+        leavingChips[0] = emptyList()
+        leaveVersion++
+    }
     val context = LocalContext.current
     val view = LocalView.current
     val layoutDirection = LocalLayoutDirection.current
@@ -362,7 +404,7 @@ private fun LunarisBarContainer(
             label = "lunarisbar_minimize_reveal",
         )
     val pillReveal = remember(shadeReveal, minimizeReveal) {
-        derivedStateOf { minOf(shadeReveal.value, minimizeReveal.value) }
+        derivedStateOf { minOf(shadeReveal.value, minimizeReveal.value, leaveReveal.value) }
     }
     val showArcs by remember(minimizeReveal) { derivedStateOf { minimizeReveal.value < 1f } }
     val showPill by remember(minimizeReveal) { derivedStateOf { minimizeReveal.value > 0f } }

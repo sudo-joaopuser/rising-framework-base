@@ -400,6 +400,15 @@ constructor(
         else eventChips(candidateEventChips).toList()
     }
 
+    /**
+     * Whether the island has nothing to show only because the app in front owns all of its chips,
+     * so it can shrink into the camera cutout instead of vanishing when that app opens.
+     */
+    val isIslandHiddenByForegroundApp: Boolean by derivedStateOf {
+        !isOnLockscreen && availablePopupChips.isEmpty() && ownedPopupChips.isNotEmpty() &&
+            ownedPopupChips.all(::hiddenByForeground)
+    }
+
     private fun hiddenByForeground(chip: QuickActionChipModel.PopupChip): Boolean {
         if (isOnLockscreen ||
             (chip.requiresFullIsland && !chip.popupContent.isNotificationPopup)
